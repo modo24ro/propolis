@@ -36,9 +36,9 @@ const DAY_COL_WIDTH = 40;
 
 function shortShiftCode(code: string) {
   const known: Record<string, string> = {
-    MORNING: "M",
-    AFTERNOON: "A",
-    NIGHT: "N",
+    MORNING: "S1",
+    AFTERNOON: "S2",
+    NIGHT: "S3",
     STANDARD: "STD",
     SPECIAL: "SP",
     CUSTOM: "C",
@@ -381,12 +381,12 @@ export function MonthlyRosterView({
                               {shortShiftCode(firstShift.shift_type_code || "T")}{cellShifts.length > 1 ? `+${cellShifts.length - 1}` : ""}
                               {leaveCode && <span className="ml-0.5 h-1.5 w-1.5 rounded-full" style={{ backgroundColor: leaveColor }} />}
                             </button>
-                          ) : leaveCode ? (
+                          ) : leave && leaveCode ? (
                             <button
                               type="button"
                               onClick={() => canCreate && assignOne(iso, person.id)}
                               disabled={!canCreate}
-                              title={`${t.availability[leave!.availability_type]} · ${leave!.status === "pending" ? "în așteptare" : "aprobat"}${canCreate ? " · click pentru opțiuni" : ""}`}
+                              title={`${t.availability[leave.availability_type]} · ${leave.status === "pending" ? "în așteptare" : "aprobat"}${canCreate ? " · click pentru opțiuni" : ""}`}
                               className={cn("mx-auto flex h-7 min-w-[29px] items-center justify-center rounded border px-1 font-mono text-[10px] font-bold", leave.status === "pending" && "border-dashed opacity-75")}
                               style={colorWash(leaveColor)}
                             >

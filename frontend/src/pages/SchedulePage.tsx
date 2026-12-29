@@ -500,7 +500,7 @@ export function SchedulePage() {
             >
               {conflictsOpen ? "Ascunde detalii alerte" : "Detalii validare"}
             </Button>
-            {canCreate && viewMode !== "roster" && (
+            {canCreate && (
               <Button
                 variant={quickAssignOpen ? "accent" : "outline"}
                 size="sm"

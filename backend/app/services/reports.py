@@ -981,7 +981,7 @@ def export_monthly_roster_pdf(
                 for shift in cell_shifts:
                     shift_type = shift.shift_type
                     code = (shift_type.code if shift_type else "TURĂ").upper()
-                    known = {"MORNING": "M", "AFTERNOON": "A", "NIGHT": "N", "STANDARD": "STD", "SPECIAL": "SP", "CUSTOM": "C"}
+                    known = {"MORNING": "S1", "AFTERNOON": "S2", "NIGHT": "S3", "STANDARD": "STD", "SPECIAL": "SP", "CUSTOM": "C"}
                     cell_codes.append(known.get(code, code[:4]))
             cell_codes.extend(sorted(leave_codes_by_person_day.get((person.id, day), set())))
             if not cell_codes:

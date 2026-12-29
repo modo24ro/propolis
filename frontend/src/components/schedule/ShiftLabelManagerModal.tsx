@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Tags } from "lucide-react";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
+import { formatShiftTypeCode } from "@/lib/labels";
 import type { ShiftType } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -32,6 +33,7 @@ const emptyForm = {
 
 const PHOTO_CODES = ["S1", "S2", "S3", "CM", "CO", "CP", "PN", "PN4", "PN6", "EZ", "L", "M", "J", "V", "S", "D", "R"];
 const LEAVE_CODES = new Set(["CM", "CO", "CP"]);
+const DEFAULT_CODE_ALIASES: Record<string, string> = { MORNING: "S1", AFTERNOON: "S2", NIGHT: "S3" };
 
 function defaultName(code: string) {
   if (code === "S1" || code === "S2" || code === "S3") return `Schimb ${code.slice(1)}`;
@@ -42,7 +44,10 @@ export function ShiftLabelManagerModal({ open, onOpenChange, shiftTypes, onCreat
   const [form, setForm] = useState(emptyForm);
   const [busy, setBusy] = useState(false);
   const addableCodes = PHOTO_CODES.filter(
-    (code) => !LEAVE_CODES.has(code) && !shiftTypes.some((type) => type.code.toUpperCase() === code)
+    (code) => !LEAVE_CODES.has(code) && !shiftTypes.some((type) => {
+      const existingCode = type.code.toUpperCase();
+      return existingCode === code || DEFAULT_CODE_ALIASES[existingCode] === code;
+    })
   );
 
   useEffect(() => {
@@ -99,7 +104,7 @@ export function ShiftLabelManagerModal({ open, onOpenChange, shiftTypes, onCreat
           ) : shiftTypes.map((type) => (
             <span key={type.id} className="inline-flex items-center gap-1.5 rounded-full border bg-card px-2 py-1 text-[11px]">
               <span className="h-2 w-2 rounded-full" style={{ backgroundColor: type.color }} />
-              <strong className="font-mono">{type.code}</strong>
+              <strong className="font-mono">{formatShiftTypeCode(type.code)}</strong>
               <span className="text-muted-foreground">{type.name}</span>
             </span>
           ))}

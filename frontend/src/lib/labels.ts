@@ -109,9 +109,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
 };
 
 export const SHIFT_TYPE_CODE_LABELS: Record<string, string> = {
-  MORNING: "DIMINEAȚĂ",
-  AFTERNOON: "DUPĂ-AMIAZĂ",
-  NIGHT: "NOAPTE",
+  MORNING: "S1",
+  AFTERNOON: "S2",
+  NIGHT: "S3",
   STANDARD: "STANDARD",
   SPECIAL: "SPECIALĂ",
   CUSTOM: "PERSONALIZAT",
