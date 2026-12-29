@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { AlertCircle, CalendarRange, Check, ChevronDown, Clock3, GripVertical, Plus, Printer, Tags, Users } from "lucide-react";
+import { AlertCircle, CalendarRange, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, GripVertical, Plus, Printer, Tags, Users } from "lucide-react";
 import type { Personnel, PersonnelAvailability, Shift, ShiftType } from "@/types";
 import { cn, DAY_NAMES_SHORT_RO, formatDateRO, toISODateLocal } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,7 @@ interface MonthlyRosterViewProps {
   canExport: boolean;
   canManageLabels: boolean;
   exporting: boolean;
+  onNavigateMonth: (direction: -1 | 1) => void;
   onExportPdf: () => void;
   onLabelCreated: () => void;
   onAssign: (dateIso: string, personnelIds: number[], shiftTypeId: number) => void;
@@ -61,6 +62,7 @@ export function MonthlyRosterView({
   canExport,
   canManageLabels,
   exporting,
+  onNavigateMonth,
   onExportPdf,
   onLabelCreated,
   onAssign,
@@ -262,9 +264,17 @@ export function MonthlyRosterView({
           <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#2878D0]/10 text-[#2878D0]">
             <CalendarRange className="h-5 w-5" />
           </div>
-          <div>
-            <h2 className="text-sm font-bold capitalize">Grafic de serviciu · {monthLabel}</h2>
-            <p className="text-xs text-muted-foreground">Selectează angajații, ziua și tura pentru alocare rapidă.</p>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1">
+              <Button variant="ghost" size="icon-sm" aria-label="Luna precedentă" title="Luna precedentă" onClick={() => onNavigateMonth(-1)}>
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+              <h2 className="text-sm font-bold capitalize">Grafic de serviciu · {monthLabel}</h2>
+              <Button variant="ghost" size="icon-sm" aria-label="Luna următoare" title="Luna următoare" onClick={() => onNavigateMonth(1)}>
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+            <p className="pl-2 text-xs text-muted-foreground">Selectează angajații, ziua și tura pentru alocare rapidă.</p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">

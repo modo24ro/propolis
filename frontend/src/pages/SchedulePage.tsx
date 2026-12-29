@@ -862,6 +862,7 @@ export function SchedulePage() {
               canExport={canExportReports}
               canManageLabels={canManageShiftTypes}
               exporting={rosterExporting}
+              onNavigateMonth={(direction) => navigateStep(direction)}
               onExportPdf={() => void exportMonthlyRosterPdf()}
               onLabelCreated={() => {
                 void qc.invalidateQueries({ queryKey: ["shift-types"] });
