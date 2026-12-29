@@ -53,6 +53,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "auth.session_revoked": "Revocare sesiune",
   "user.create": "Creare utilizator",
   "user.update": "Actualizare utilizator",
+  "user.disconnect": "Deconectare utilizator",
   "user.delete": "Ștergere utilizator",
   "user.reset_password": "Resetare parolă utilizator",
   "role.create": "Creare rol",

@@ -6,6 +6,7 @@ import {
   Edit2,
   KeyRound,
   LockOpen,
+  LogOut,
   Plus,
   Search,
   Shield,
@@ -52,6 +53,7 @@ export function UsersPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<User | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
+  const [disconnectTarget, setDisconnectTarget] = useState<User | null>(null);
   const [resetTarget, setResetTarget] = useState<User | null>(null);
   const [resetPasswordVal, setResetPasswordVal] = useState("");
   const [permTarget, setPermTarget] = useState<User | null>(null);
@@ -174,6 +176,20 @@ export function UsersPage() {
       await qc.invalidateQueries({ queryKey: ["users-list"] });
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Operațiunea a eșuat.");
+    }
+  };
+
+  const handleDisconnect = async () => {
+    if (!disconnectTarget) return;
+    try {
+      const result = await api.post<{ message: string }>(
+        `/api/v1/users/${disconnectTarget.id}/disconnect`
+      );
+      toast.success(result.message);
+      setDisconnectTarget(null);
+      await qc.invalidateQueries({ queryKey: ["users-list"] });
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Deconectarea utilizatorului a eșuat.");
     }
   };
 
@@ -378,6 +394,16 @@ export function UsersPage() {
                               >
                                 <KeyRound className="h-3.5 w-3.5" />
                               </Button>
+                              {u.is_logged_in && u.id !== currentUser?.id && (
+                                <Button
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  onClick={() => setDisconnectTarget(u)}
+                                  title="Deconectează utilizatorul"
+                                >
+                                  <LogOut className="h-3.5 w-3.5 text-[#DC4545]" />
+                                </Button>
+                              )}
                               {hasPermission("roles.manage") && !u.is_superadmin && (
                                 <Button
                                   variant="ghost"
@@ -483,6 +509,16 @@ export function UsersPage() {
                         >
                           Parolă
                         </Button>
+                        {u.is_logged_in && u.id !== currentUser?.id && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setDisconnectTarget(u)}
+                          >
+                            <LogOut className="h-3.5 w-3.5 text-[#DC4545]" />
+                            Deconectează
+                          </Button>
+                        )}
                       </>
                     )}
                     {hasPermission("users.delete") && u.id !== currentUser?.id && (
@@ -652,6 +688,15 @@ export function UsersPage() {
         title="Confirmare ștergere utilizator"
         description={`Sigur doriți să ștergeți contul „${deleteTarget?.full_name}” (@${deleteTarget?.username})?`}
         onConfirm={handleDelete}
+      />
+      <ConfirmDialog
+        open={Boolean(disconnectTarget)}
+        onOpenChange={(o) => !o && setDisconnectTarget(null)}
+        title="Deconectare utilizator"
+        description={`Sesiunile active ale contului @${disconnectTarget?.username} vor fi revocate. Utilizatorul va fi scos din aplicație la următoarea cerere.`}
+        confirmLabel="Deconectează"
+        variant="default"
+        onConfirm={handleDisconnect}
       />
     </div>
   );

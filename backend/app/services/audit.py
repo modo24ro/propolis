@@ -6,12 +6,16 @@ from app.models.system import AuditLog
 def get_client_ip() -> str | None:
     if not has_request_context():
         return None
+    # The edge proxy may see a Docker bridge address as X-Real-IP while an
+    # upstream proxy has already supplied the original client in X-Forwarded-For.
+    forwarded = request.headers.get("X-Forwarded-For")
+    if forwarded:
+        client_ip = forwarded.split(",", 1)[0].strip()
+        if client_ip:
+            return client_ip[:64]
     real_ip = request.headers.get("X-Real-IP")
     if real_ip:
         return real_ip.strip()[:64] or None
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()[:64]
     return (request.remote_addr or "")[:64] or None
 
 

@@ -288,6 +288,44 @@ def update_user(user_id: int):
     return jsonify({"message": "Utilizator actualizat.", "item": user.to_dict(include_permissions=True)})
 
 
+@users_bp.post("/<int:user_id>/disconnect")
+@require_permission("users.edit")
+def disconnect_user(user_id: int):
+    actor = g.current_user
+    user = db.session.get(User, user_id)
+    if not user:
+        return jsonify({"error": "Utilizatorul nu a fost găsit."}), 404
+    if user.id == actor.id:
+        return jsonify({"error": "Nu vă puteți deconecta propriul cont din această listă."}), 400
+    if _is_superadmin(user) and not _is_superadmin(actor):
+        return jsonify({"error": "Nu puteți deconecta un cont de Super Administrator."}), 403
+
+    now = utcnow()
+    active_sessions = UserSession.query.filter(
+        UserSession.user_id == user.id,
+        UserSession.is_revoked.is_(False),
+        UserSession.expires_at > now,
+    ).all()
+    for session in active_sessions:
+        session.is_revoked = True
+        session.revoked_at = now
+
+    log_audit(
+        action_type="user.disconnect",
+        entity_type="user",
+        entity_id=user.id,
+        entity_label=user.username,
+        new_value={"revoked_sessions": len(active_sessions)},
+    )
+    db.session.commit()
+    return jsonify(
+        {
+            "message": f"Sesiunile active ale utilizatorului @{user.username} au fost închise.",
+            "revoked_count": len(active_sessions),
+        }
+    )
+
+
 @users_bp.post("/<int:user_id>/reset-password")
 @require_permission("users.edit")
 def admin_reset_password(user_id: int):
