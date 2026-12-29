@@ -14,6 +14,7 @@ import {
   Plus,
   Send,
   ShieldAlert,
+  Trash2,
   Users,
   UsersRound,
 } from "lucide-react";
@@ -42,6 +43,7 @@ import { MonthlyOverviewView } from "@/components/schedule/MonthlyOverviewView";
 import { PersonnelMatrixView } from "@/components/schedule/PersonnelMatrixView";
 import { TeamMatrixView } from "@/components/schedule/TeamMatrixView";
 import { MonthlyRosterView } from "@/components/schedule/MonthlyRosterView";
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input, SelectNative } from "@/components/ui/input";
@@ -125,6 +127,8 @@ export function SchedulePage() {
   const [overrideBusy, setOverrideBusy] = useState(false);
   const [pendingRosterAssignment, setPendingRosterAssignment] = useState<PendingRosterAssignment | null>(null);
   const [rosterExporting, setRosterExporting] = useState(false);
+  const [clearRosterOpen, setClearRosterOpen] = useState(false);
+  const [clearRosterBusy, setClearRosterBusy] = useState(false);
 
   // Compute active date range based on viewMode and anchorDate
   const { rangeStart, rangeEnd, weekDays } = useMemo(() => {
@@ -232,6 +236,7 @@ export function SchedulePage() {
   const canPublish = hasPermission("schedules.publish");
   const canExportReports = hasPermission("reports.view") || hasPermission("schedules.view");
   const canManageShiftTypes = hasPermission("settings.manage");
+  const canDeleteSchedules = hasPermission("schedules.delete");
 
   const invalidateSchedule = () => {
     void qc.invalidateQueries({ queryKey: ["shifts"] });
@@ -398,7 +403,26 @@ export function SchedulePage() {
     }
   };
 
+  const clearMonthlyRoster = async () => {
+    setClearRosterBusy(true);
+    try {
+      const params = new URLSearchParams({ start_date: rangeStart, end_date: rangeEnd });
+      if (deptFilter) params.set("department_id", deptFilter);
+      if (teamFilter) params.set("team_id", teamFilter);
+      const result = await api.delete<{ message: string; deleted_count: number }>(`/api/v1/shifts/range?${params.toString()}`);
+      toast.success(result.message);
+      setClearRosterOpen(false);
+      invalidateSchedule();
+    } catch (error) {
+      toast.error(error instanceof ApiError ? error.message : "Programul nu a putut fi golit.");
+    } finally {
+      setClearRosterBusy(false);
+    }
+  };
+
   const draftCount = shifts.filter((s) => s.status === "draft").length;
+  const rosterShiftCount = shifts.filter((shift) => shift.status !== "cancelled").length;
+  const rosterMonthLabel = new Intl.DateTimeFormat("ro-RO", { month: "long", year: "numeric" }).format(anchorDate);
   const unscheduledSet = new Set((analysis?.unscheduled_personnel ?? []).map((u) => u.id));
 
   return (
@@ -408,6 +432,12 @@ export function SchedulePage() {
         subtitle={`${formatDateRO(rangeStart)} – ${formatDateRO(rangeEnd)}`}
         actions={
           <>
+            {viewMode === "roster" && canDeleteSchedules && (
+              <Button variant="destructive" size="sm" onClick={() => setClearRosterOpen(true)} disabled={rosterShiftCount === 0}>
+                <Trash2 className="h-4 w-4" />
+                Golește program
+              </Button>
+            )}
             {canCreate && viewMode !== "roster" && (
               <>
                 <Button
@@ -1132,6 +1162,16 @@ export function SchedulePage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={clearRosterOpen}
+        onOpenChange={setClearRosterOpen}
+        title="Golește programul lunii?"
+        description={`Se vor șterge definitiv ${rosterShiftCount} ture din ${rosterMonthLabel}${deptFilter || teamFilter ? " pentru filtrele selectate" : ""}. Cererile de concediu și celelalte luni nu vor fi modificate.`}
+        confirmLabel="Șterge turele lunii"
+        loading={clearRosterBusy}
+        onConfirm={clearMonthlyRoster}
+      />
     </div>
   );
 }

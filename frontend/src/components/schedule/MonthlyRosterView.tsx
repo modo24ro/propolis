@@ -47,6 +47,27 @@ function shortShiftCode(code: string) {
   return known[code] || code.slice(0, 4);
 }
 
+function weekendHoursForShift(shift: Shift) {
+  const [year, month, day] = shift.shift_date.split("-").map(Number);
+  const [startHour, startMinute] = shift.start_time.split(":").map(Number);
+  const [endHour, endMinute] = shift.end_time.split(":").map(Number);
+  const start = Date.UTC(year, month - 1, day, startHour, startMinute);
+  let end = Date.UTC(year, month - 1, day, endHour, endMinute);
+  if (end <= start) end += 24 * 60 * 60 * 1000;
+
+  let cursor = start;
+  let weekendMilliseconds = 0;
+  while (cursor < end) {
+    const current = new Date(cursor);
+    const nextMidnight = Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), current.getUTCDate() + 1);
+    const segmentEnd = Math.min(end, nextMidnight);
+    const dayOfWeek = current.getUTCDay();
+    if (dayOfWeek === 0 || dayOfWeek === 6) weekendMilliseconds += segmentEnd - cursor;
+    cursor = segmentEnd;
+  }
+  return Math.round((weekendMilliseconds / (60 * 60 * 1000)) * 10) / 10;
+}
+
 function colorWash(color: string) {
   return { backgroundColor: `${color}20`, color };
 }
@@ -127,6 +148,19 @@ export function MonthlyRosterView({
     return map;
   }, [shifts]);
 
+  const personRosterTotals = useMemo(() => {
+    const map = new Map<number, { S1: number; S2: number; S3: number; weekendHours: number }>();
+    for (const shift of shifts) {
+      if (shift.status === "cancelled" || shift.personnel_id === null) continue;
+      const current = map.get(shift.personnel_id) || { S1: 0, S2: 0, S3: 0, weekendHours: 0 };
+      const code = shortShiftCode(shift.shift_type_code || "");
+      if (code === "S1" || code === "S2" || code === "S3") current[code] += 1;
+      current.weekendHours += weekendHoursForShift(shift);
+      map.set(shift.personnel_id, current);
+    }
+    return map;
+  }, [shifts]);
+
   const availabilityByPersonDay = useMemo(() => {
     const map = new Map<string, PersonnelAvailability[]>();
     for (const availability of availabilities) {
@@ -199,6 +233,10 @@ export function MonthlyRosterView({
 
   const totalPlannedHours = personnel.reduce((total, person) => total + (personHours.get(person.id) || 0), 0);
   const totalNormHours = Array.from(personNormHours.values()).reduce((total, hours) => total + hours, 0);
+  const totalS1 = personnel.reduce((total, person) => total + (personRosterTotals.get(person.id)?.S1 || 0), 0);
+  const totalS2 = personnel.reduce((total, person) => total + (personRosterTotals.get(person.id)?.S2 || 0), 0);
+  const totalS3 = personnel.reduce((total, person) => total + (personRosterTotals.get(person.id)?.S3 || 0), 0);
+  const totalWeekendHours = personnel.reduce((total, person) => total + (personRosterTotals.get(person.id)?.weekendHours || 0), 0);
   const selectedIds = Array.from(selectedPersonnel);
   const selectedType = availableShiftTypes.find((type) => type.id === selectedShiftTypeId);
   const allSelected = personnel.length > 0 && personnel.every((person) => selectedPersonnel.has(person.id));
@@ -230,6 +268,17 @@ export function MonthlyRosterView({
     event.dataTransfer.setData("application/x-propolis-shift-type", String(type.id));
     event.dataTransfer.setData("text/plain", String(type.id));
     setDraggedShiftTypeId(type.id);
+  };
+
+  const handleExistingShiftDragStart = (event: React.DragEvent<HTMLButtonElement>, shift: Shift) => {
+    if (!canCreate) {
+      event.preventDefault();
+      return;
+    }
+    event.dataTransfer.effectAllowed = "copy";
+    event.dataTransfer.setData("application/x-propolis-shift-type", String(shift.shift_type_id));
+    event.dataTransfer.setData("text/plain", String(shift.shift_type_id));
+    setDraggedShiftTypeId(shift.shift_type_id);
   };
 
   const handleCellDrop = (event: React.DragEvent<HTMLTableCellElement>, dateIso: string, personnelId: number) => {
@@ -343,52 +392,66 @@ export function MonthlyRosterView({
               <Tags className="h-4 w-4 text-[#2878D0]" />
               Etichete de program
             </div>
-            <span className="text-[11px] text-muted-foreground">Trage o etichetă peste celula angajatului și a zilei dorite.</span>
+            <span className="text-[11px] text-muted-foreground">Trage un tip de program peste celulă; CO, CM și CP apar automat din Concedii.</span>
           </div>
-          {activeShiftTypes.length === 0 ? (
-            <p className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">Nu există etichete active.</p>
-          ) : (
-            <div className="flex gap-2 overflow-x-auto pb-1">
-              {activeShiftTypes.map((type) => (
-                <button
-                  key={type.id}
-                  type="button"
-                  draggable
-                  aria-label={`Trage ${shortShiftCode(type.code)} ${type.name} peste o celulă`}
-                  aria-pressed={selectedShiftTypeId === type.id}
-                  title={type.default_start_time && type.default_end_time
-                    ? `${type.name} · ${type.default_start_time}–${type.default_end_time}. Trage peste o celulă pentru alocare.`
-                    : `${type.name}. Trage peste o celulă pentru a configura intervalul.`}
-                  onClick={() => {
-                    if (type.default_start_time && type.default_end_time) setSelectedShiftTypeId(type.id);
-                  }}
-                  onDragStart={(event) => handleShiftTypeDragStart(event, type)}
-                  onDragEnd={() => {
-                    setDraggedShiftTypeId(null);
-                    setDropTargetKey(null);
-                  }}
-                  className={cn(
-                    "flex min-w-[170px] shrink-0 cursor-grab items-center gap-2.5 rounded-lg border bg-background px-2.5 py-2 text-left transition-colors active:cursor-grabbing",
-                    selectedShiftTypeId === type.id && "border-[#2878D0]/50 bg-[#2878D0]/[0.04]",
-                    draggedShiftTypeId === type.id && "opacity-50"
-                  )}
-                >
-                  <GripVertical className="h-4 w-4 shrink-0 text-muted-foreground/60" />
-                  <span className="flex h-8 min-w-9 shrink-0 items-center justify-center rounded px-1.5 font-mono text-xs font-bold" style={colorWash(type.color)}>
-                    {shortShiftCode(type.code)}
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {activeShiftTypes.map((type) => (
+              <button
+                key={type.id}
+                type="button"
+                draggable
+                aria-label={`Trage ${shortShiftCode(type.code)} ${type.name} peste o celulă`}
+                aria-pressed={selectedShiftTypeId === type.id}
+                title={type.default_start_time && type.default_end_time
+                  ? `${type.name} · ${type.default_start_time}–${type.default_end_time}. Trage peste o celulă pentru alocare.`
+                  : `${type.name}. Trage peste o celulă pentru a configura intervalul.`}
+                onClick={() => {
+                  if (type.default_start_time && type.default_end_time) setSelectedShiftTypeId(type.id);
+                }}
+                onDragStart={(event) => handleShiftTypeDragStart(event, type)}
+                onDragEnd={() => {
+                  setDraggedShiftTypeId(null);
+                  setDropTargetKey(null);
+                }}
+                className={cn(
+                  "flex min-w-[170px] shrink-0 cursor-grab items-center gap-2.5 rounded-lg border bg-background px-2.5 py-2 text-left transition-colors active:cursor-grabbing",
+                  selectedShiftTypeId === type.id && "border-[#2878D0]/50 bg-[#2878D0]/[0.04]",
+                  draggedShiftTypeId === type.id && "opacity-50"
+                )}
+              >
+                <GripVertical className="h-4 w-4 shrink-0 text-muted-foreground/60" />
+                <span className="flex h-8 min-w-9 shrink-0 items-center justify-center rounded px-1.5 font-mono text-xs font-bold" style={colorWash(type.color)}>
+                  {shortShiftCode(type.code)}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-xs font-semibold">{type.name}</span>
+                  <span className="block text-[10px] text-muted-foreground">
+                    {type.default_start_time && type.default_end_time
+                      ? `${type.default_start_time}–${type.default_end_time}${type.crosses_midnight ? " (+1 zi)" : ""}`
+                      : "Interval de configurat"}
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-xs font-semibold">{type.name}</span>
-                    <span className="block text-[10px] text-muted-foreground">
-                      {type.default_start_time && type.default_end_time
-                        ? `${type.default_start_time}–${type.default_end_time}${type.crosses_midnight ? " (+1 zi)" : ""}`
-                        : "Interval de configurat"}
-                    </span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
+                </span>
+              </button>
+            ))}
+            {([
+              { code: "CO", label: "Concediu de odihnă", color: "#16A36A" },
+              { code: "CM", label: "Concediu medical", color: "#DC4545" },
+              { code: "CP", label: "Concediu parental", color: "#7C3AED" },
+            ] as const).map((tag) => (
+              <span
+                key={tag.code}
+                title={`${tag.label} · se preia automat din Concedii`}
+                className="flex min-w-[170px] shrink-0 items-center gap-2 rounded-lg border border-dashed bg-muted/30 px-2.5 py-2"
+              >
+                <span className="flex h-8 min-w-9 items-center justify-center rounded px-1.5 font-mono text-xs font-bold" style={colorWash(tag.color)}>{tag.code}</span>
+                <span className="min-w-0">
+                  <span className="block truncate text-xs font-semibold">{tag.label}</span>
+                  <span className="block text-[10px] text-muted-foreground">din Concedii</span>
+                </span>
+              </span>
+            ))}
+            {activeShiftTypes.length === 0 && <span className="self-center text-xs text-muted-foreground">Adaugă tipuri de program din butonul Etichete.</span>}
+          </div>
         </div>
       )}
 
@@ -400,8 +463,12 @@ export function MonthlyRosterView({
               <col style={{ width: 205 }} />
               <col style={{ width: 116 }} />
               {days.map((day) => <col key={toISODateLocal(day)} style={{ width: DAY_COL_WIDTH }} />)}
+              <col style={{ width: 42 }} />
+              <col style={{ width: 42 }} />
+              <col style={{ width: 42 }} />
               <col style={{ width: 78 }} />
-              <col style={{ width: 84 }} />
+              <col style={{ width: 112 }} />
+              <col style={{ width: 112 }} />
             </colgroup>
             <thead className="sticky top-0 z-30">
               <tr className="border-b bg-muted/90 text-muted-foreground">
@@ -415,7 +482,7 @@ export function MonthlyRosterView({
                   const iso = dayIsos[index];
                   const weekend = day.getDay() === 0 || day.getDay() === 6;
                   return (
-                    <th key={iso} className={cn("border-r px-0.5 py-1.5 text-center", weekend ? "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300" : "bg-muted/90")}>
+                    <th key={iso} className={cn("border-r px-0.5 py-1.5 text-center", weekend ? "bg-[#8FAA48] text-[#17220C] dark:text-[#17220C]" : "bg-muted/90")}>
                       <button type="button" onClick={() => setSelectedDate(iso)} className={cn("flex w-full flex-col items-center rounded px-0.5 py-0.5", selectedDate === iso && "bg-[#2878D0] text-white")} title="Alege această zi pentru alocarea rapidă">
                         <span className="text-[9px] font-medium uppercase">{DAY_NAMES_SHORT_RO[(day.getDay() + 6) % 7]}</span>
                         <span className="font-mono text-xs font-bold tabular-nums">{day.getDate()}</span>
@@ -423,14 +490,19 @@ export function MonthlyRosterView({
                     </th>
                   );
                 })}
+                <th className="border-r bg-[#E4EAF0] px-1 py-1 text-center font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">Total<br />S1</th>
+                <th className="border-r bg-[#E4EAF0] px-1 py-1 text-center font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">Total<br />S2</th>
+                <th className="border-r bg-[#E4EAF0] px-1 py-1 text-center font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">Total<br />S3</th>
                 <th className="border-r bg-slate-100 px-1 py-1 text-center font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">Normă<br />ore</th>
-                <th className="bg-amber-100 px-1 py-1 text-center font-semibold text-amber-900 dark:bg-amber-950 dark:text-amber-200">Ore<br />planificate</th>
+                <th title="Ore planificate / normă totală lunară" className="border-r bg-amber-100 px-1 py-1 text-center font-semibold text-amber-900 dark:bg-amber-950 dark:text-amber-200">Planificate /<br />total lună</th>
+                <th title="Ore planificate în weekend / normă totală lunară" className="bg-[#DCE7C8] px-1 py-1 text-center font-semibold text-[#35451D] dark:bg-[#45552D] dark:text-[#EFF7DE]">Weekend /<br />total lună</th>
               </tr>
             </thead>
             <tbody>
               {personnel.map((person, index) => {
                 const hours = personHours.get(person.id) || 0;
                 const norm = personNormHours.get(person.id) ?? weekdayNorm;
+                const rosterTotals = personRosterTotals.get(person.id) || { S1: 0, S2: 0, S3: 0, weekendHours: 0 };
                 const selected = selectedPersonnel.has(person.id);
                 return (
                   <tr key={person.id} className={cn("border-b last:border-b-0", selected ? "bg-[#2878D0]/[0.045]" : "hover:bg-muted/20")}>
@@ -478,16 +550,23 @@ export function MonthlyRosterView({
                           onDrop={(event) => handleCellDrop(event, iso, person.id)}
                           className={cn(
                             "border-r p-0.5 text-center transition-colors",
-                            weekend && "bg-emerald-500/[0.035]",
+                            weekend && "bg-[#C5D88F]",
                             draggedShiftTypeId !== null && dropTargetKey === dropKey && "bg-[#2878D0]/10 ring-2 ring-inset ring-[#2878D0]"
                           )}
                         >
                           {firstShift ? (
                             <button
                               type="button"
-                              onClick={() => onEditShift(firstShift)}
-                              disabled={!canEdit}
+                              draggable={canCreate}
+                              onDragStart={(event) => handleExistingShiftDragStart(event, firstShift)}
+                              onDragEnd={() => {
+                                setDraggedShiftTypeId(null);
+                                setDropTargetKey(null);
+                              }}
+                              onClick={() => canEdit && onEditShift(firstShift)}
+                              disabled={!canEdit && !canCreate}
                               title={[
+                                canCreate ? "Trage pentru a copia această tură." : "",
                                 ...cellShifts.map((shift) => `${shift.shift_type_name}: ${shift.start_time}–${shift.end_time}`),
                                 ...cellAvailabilities.map((availability) => `${t.availability[availability.availability_type]} · ${availability.status === "pending" ? "în așteptare" : "aprobat"}`),
                               ].join("\n")}
@@ -517,19 +596,27 @@ export function MonthlyRosterView({
                         </td>
                       );
                     })}
+                    <td className="border-r bg-slate-50 px-1 text-center font-mono font-semibold tabular-nums text-slate-700 dark:bg-slate-900 dark:text-slate-200">{rosterTotals.S1}</td>
+                    <td className="border-r bg-slate-50 px-1 text-center font-mono font-semibold tabular-nums text-slate-700 dark:bg-slate-900 dark:text-slate-200">{rosterTotals.S2}</td>
+                    <td className="border-r bg-slate-50 px-1 text-center font-mono font-semibold tabular-nums text-slate-700 dark:bg-slate-900 dark:text-slate-200">{rosterTotals.S3}</td>
                     <td className="border-r bg-slate-50 px-1 text-center font-mono font-semibold tabular-nums text-slate-700 dark:bg-slate-900 dark:text-slate-200">{norm}</td>
-                    <td className={cn("bg-amber-50 px-1 text-center font-mono font-bold tabular-nums text-amber-950 dark:bg-amber-950/40 dark:text-amber-100", hours > norm && "text-red-600 dark:text-red-300")}>{hours.toFixed(1)}</td>
+                    <td title={`${hours.toFixed(1)} ore planificate din ${norm} ore normă lunară`} className={cn("border-r bg-amber-50 px-1 text-center font-mono text-[10px] font-bold tabular-nums text-amber-950 dark:bg-amber-950/40 dark:text-amber-100", hours > norm && "text-red-600 dark:text-red-300")}>{hours.toFixed(1)} / {norm.toFixed(1)}</td>
+                    <td title={`${rosterTotals.weekendHours.toFixed(1)} ore planificate în weekend din ${norm} ore normă lunară`} className="bg-[#DCE7C8]/60 px-1 text-center font-mono text-[10px] font-bold tabular-nums text-[#35451D] dark:bg-[#45552D]/50 dark:text-[#EFF7DE]">{rosterTotals.weekendHours.toFixed(1)} / {norm.toFixed(1)}</td>
                   </tr>
                 );
               })}
               {activeShiftTypes.map((type) => (
                 <tr key={`summary-${type.id}`} className="border-b bg-muted/30 last:border-b-0">
                   <th colSpan={3} className="sticky left-0 z-20 border-r bg-muted/90 px-3 py-1 text-left font-medium text-muted-foreground">Schimbul {type.name} <span className="font-mono font-bold">({shortShiftCode(type.code)})</span></th>
-                  {dayIsos.map((iso) => (
-                    <td key={iso} className="border-r px-0.5 py-1 text-center font-mono font-semibold tabular-nums">{shiftsByTypeDay.get(`${type.id}:${iso}`) || 0}</td>
+                  {dayIsos.map((iso, dayIndex) => (
+                    <td key={iso} className={cn("border-r px-0.5 py-1 text-center font-mono font-semibold tabular-nums", (days[dayIndex].getDay() === 0 || days[dayIndex].getDay() === 6) && "bg-[#C5D88F]")}>{shiftsByTypeDay.get(`${type.id}:${iso}`) || 0}</td>
                   ))}
                   <td className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>
-                  <td className="bg-amber-100 px-1 py-1 text-center text-muted-foreground dark:bg-amber-950">—</td>
+                  <td className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>
+                  <td className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>
+                  <td className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>
+                  <td className="border-r bg-amber-50 px-1 py-1 text-center text-muted-foreground dark:bg-amber-950/40">—</td>
+                  <td className="bg-[#DCE7C8]/60 px-1 py-1 text-center text-muted-foreground dark:bg-[#45552D]/50">—</td>
                 </tr>
               ))}
               {([
@@ -541,22 +628,30 @@ export function MonthlyRosterView({
                   <th colSpan={3} className="sticky left-0 z-20 border-r bg-emerald-50 px-3 py-1 text-left font-medium text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
                     {leaveType.label} <span className="font-mono font-bold">({leaveType.code})</span>
                   </th>
-                  {dayIsos.map((iso) => (
-                    <td key={iso} className="border-r px-0.5 py-1 text-center font-mono font-semibold tabular-nums text-emerald-900 dark:text-emerald-200">
+                  {dayIsos.map((iso, dayIndex) => (
+                    <td key={iso} className={cn("border-r px-0.5 py-1 text-center font-mono font-semibold tabular-nums text-emerald-900 dark:text-emerald-200", (days[dayIndex].getDay() === 0 || days[dayIndex].getDay() === 6) && "bg-[#C5D88F]")}>
                       {leaveCountsByCodeDay.get(`${leaveType.code}:${iso}`) || 0}
                     </td>
                   ))}
                   <td className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>
-                  <td className="bg-amber-100 px-1 py-1 text-center text-muted-foreground dark:bg-amber-950">—</td>
+                  <td className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>
+                  <td className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>
+                  <td className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>
+                  <td className="border-r bg-amber-50 px-1 py-1 text-center text-muted-foreground dark:bg-amber-950/40">—</td>
+                  <td className="bg-[#DCE7C8]/60 px-1 py-1 text-center text-muted-foreground dark:bg-[#45552D]/50">—</td>
                 </tr>
               ))}
               <tr className="border-t-2 border-[#2878D0]/40 bg-[#2878D0]/[0.06] font-bold">
                 <th colSpan={3} className="sticky left-0 z-20 border-r bg-[#2878D0]/10 px-3 py-1.5 text-left">Total lunar</th>
-                {dayIsos.map((iso) => (
-                  <td key={iso} className="border-r px-0.5 py-1.5 text-center font-mono tabular-nums">{shifts.filter((shift) => shift.shift_date === iso && shift.status !== "cancelled").length}</td>
+                {dayIsos.map((iso, dayIndex) => (
+                  <td key={iso} className={cn("border-r px-0.5 py-1.5 text-center font-mono tabular-nums", (days[dayIndex].getDay() === 0 || days[dayIndex].getDay() === 6) && "bg-[#C5D88F]")}>{shifts.filter((shift) => shift.shift_date === iso && shift.status !== "cancelled").length}</td>
                 ))}
+                <td className="border-r bg-slate-50 px-1 py-1.5 text-center font-mono tabular-nums dark:bg-slate-900">{totalS1}</td>
+                <td className="border-r bg-slate-50 px-1 py-1.5 text-center font-mono tabular-nums dark:bg-slate-900">{totalS2}</td>
+                <td className="border-r bg-slate-50 px-1 py-1.5 text-center font-mono tabular-nums dark:bg-slate-900">{totalS3}</td>
                 <td className="border-r bg-slate-100 px-1 py-1.5 text-center font-mono tabular-nums dark:bg-slate-800">{totalNormHours}</td>
-                <td className="bg-amber-100 px-1 py-1.5 text-center font-mono tabular-nums dark:bg-amber-950">{totalPlannedHours.toFixed(1)}</td>
+                <td className="border-r bg-amber-100 px-1 py-1.5 text-center font-mono text-[10px] tabular-nums dark:bg-amber-950">{totalPlannedHours.toFixed(1)} / {totalNormHours.toFixed(1)}</td>
+                <td className="bg-[#DCE7C8] px-1 py-1.5 text-center font-mono text-[10px] tabular-nums text-[#35451D] dark:bg-[#45552D] dark:text-[#EFF7DE]">{totalWeekendHours.toFixed(1)} / {totalNormHours.toFixed(1)}</td>
               </tr>
             </tbody>
           </table>

@@ -550,6 +550,64 @@ def delete_shift(shift_id: int):
     return jsonify({"message": "Tura a fost ștearsă."})
 
 
+@shifts_bp.delete("/range")
+@require_permission("schedules.delete")
+def delete_shift_range():
+    start_date_str = request.args.get("start_date", "").strip()
+    end_date_str = request.args.get("end_date", "").strip()
+    try:
+        start_date = date.fromisoformat(start_date_str)
+        end_date = date.fromisoformat(end_date_str)
+    except ValueError:
+        return jsonify({"error": "Intervalul de date este invalid."}), 400
+    if start_date > end_date:
+        return jsonify({"error": "Data de început trebuie să fie înaintea datei de sfârșit."}), 400
+
+    query = Shift.query.filter(
+        Shift.shift_date >= start_date,
+        Shift.shift_date <= end_date,
+        Shift.status != "cancelled",
+    )
+    department_id_raw = request.args.get("department_id", "").strip()
+    team_id_raw = request.args.get("team_id", "").strip()
+    try:
+        department_id = int(department_id_raw) if department_id_raw else None
+        team_id = int(team_id_raw) if team_id_raw else None
+    except ValueError:
+        return jsonify({"error": "Filtrele de departament sau echipă sunt invalide."}), 400
+    if (department_id is not None and department_id <= 0) or (team_id is not None and team_id <= 0):
+        return jsonify({"error": "Filtrele de departament sau echipă sunt invalide."}), 400
+    if department_id:
+        query = query.filter(Shift.department_id == department_id)
+    if team_id:
+        query = query.filter(Shift.team_id == team_id)
+
+    shifts_to_delete = query.order_by(Shift.shift_date.asc(), Shift.id.asc()).all()
+    tz_name = get_setting("timezone", "Europe/Bucharest")
+    try:
+        for shift in shifts_to_delete:
+            previous = shift.to_dict(tz_name=tz_name)
+            log_audit(
+                action_type="shift.delete",
+                entity_type="shift",
+                entity_id=shift.id,
+                entity_label=f"{previous['personnel_name'] or 'Nealocată'} ({previous['shift_date']})",
+                previous_value=previous,
+            )
+            db.session.delete(shift)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+
+    deleted_count = len(shifts_to_delete)
+    deleted_label = "tură ștearsă" if deleted_count == 1 else "ture șterse"
+    return jsonify({
+        "message": f"Programul a fost golit: {deleted_count} {deleted_label}.",
+        "deleted_count": deleted_count,
+    })
+
+
 @shifts_bp.post("/<int:shift_id>/copy")
 @require_permission("schedules.create")
 def copy_shift(shift_id: int):

@@ -5,7 +5,7 @@ import { api, ApiError } from "@/lib/api";
 import { formatShiftTypeCode } from "@/lib/labels";
 import type { ShiftType } from "@/types";
 import { Button } from "@/components/ui/button";
-import { Input, Label } from "@/components/ui/input";
+import { Input, Label, Textarea } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
@@ -26,18 +26,31 @@ const emptyForm = {
   code: "",
   name: "",
   color: "#2878D0",
-  default_start_time: "08:00",
-  default_end_time: "16:00",
+  default_start_time: "",
+  default_end_time: "",
   crosses_midnight: false,
+  description: "",
 };
 
-const PHOTO_CODES = ["S1", "S2", "S3", "CM", "CO", "CP", "PN", "PN4", "PN6", "EZ", "L", "M", "J", "V", "S", "D", "R"];
+const PHOTO_CODES = ["S1", "S2", "S3", "L", "CO", "CM", "PN", "CD", "PT", "R", "PN2", "PN4", "PN6", "CP", "EZ", "M", "J", "V", "S", "D"];
 const LEAVE_CODES = new Set(["CM", "CO", "CP"]);
 const DEFAULT_CODE_ALIASES: Record<string, string> = { MORNING: "S1", AFTERNOON: "S2", NIGHT: "S3" };
+const DEFAULT_NAMES: Record<string, string> = {
+  S1: "Schimb 1",
+  S2: "Schimb 2",
+  S3: "Schimb 3",
+  L: "Liber",
+  PN: "Program Normal",
+  CD: "Conducere defensivă",
+  PT: "Pregătire tactică",
+  R: "Recuperare",
+  PN2: "Program Normal",
+  PN4: "Program Normal",
+  PN6: "Program Normal",
+};
 
 function defaultName(code: string) {
-  if (code === "S1" || code === "S2" || code === "S3") return `Schimb ${code.slice(1)}`;
-  return `Etichetă ${code}`;
+  return DEFAULT_NAMES[code] || `Etichetă ${code}`;
 }
 
 export function ShiftLabelManagerModal({ open, onOpenChange, shiftTypes, onCreated }: ShiftLabelManagerModalProps) {
@@ -71,7 +84,7 @@ export function ShiftLabelManagerModal({ open, onOpenChange, shiftTypes, onCreat
         ...form,
         code,
         name,
-        description: "",
+        description: form.description.trim(),
         is_active: true,
       });
       toast.success(`Eticheta ${code} a fost adăugată.`);
@@ -93,7 +106,7 @@ export function ShiftLabelManagerModal({ open, onOpenChange, shiftTypes, onCreat
             Etichete de program
           </DialogTitle>
           <DialogDescription>
-            Alege unul dintre codurile din graficul atașat și configurează intervalul lui. CO, CM și CP se preiau automat din concedii.
+            Alege un cod din grafic și ajustează denumirea sau detaliile. Intervalul poate rămâne gol și poate fi configurat când aloci eticheta. CO, CM și CP se preiau automat din Concedii.
           </DialogDescription>
         </DialogHeader>
 
@@ -151,23 +164,32 @@ export function ShiftLabelManagerModal({ open, onOpenChange, shiftTypes, onCreat
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="shift-label-start">Ora de început *</Label>
+              <Label htmlFor="shift-label-start">Ora de început (opțional)</Label>
               <Input
                 id="shift-label-start"
                 type="time"
                 value={form.default_start_time}
                 onChange={(event) => setForm((current) => ({ ...current, default_start_time: event.target.value }))}
-                required
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="shift-label-end">Ora de sfârșit *</Label>
+              <Label htmlFor="shift-label-end">Ora de sfârșit (opțional)</Label>
               <Input
                 id="shift-label-end"
                 type="time"
                 value={form.default_end_time}
                 onChange={(event) => setForm((current) => ({ ...current, default_end_time: event.target.value }))}
-                required
+              />
+            </div>
+            <div className="space-y-1.5 sm:col-span-2">
+              <Label htmlFor="shift-label-description">Detalii</Label>
+              <Textarea
+                id="shift-label-description"
+                value={form.description}
+                onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))}
+                placeholder="Completează aici detaliile codului, dacă este nevoie."
+                maxLength={255}
+                rows={2}
               />
             </div>
             <div className="space-y-1.5 sm:col-span-2">

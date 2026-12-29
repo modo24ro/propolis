@@ -1,7 +1,7 @@
 import csv
 import io
 import os
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from openpyxl import Workbook
@@ -40,6 +40,27 @@ def _register_unicode_fonts() -> tuple[str, str]:
             _FONTS_REGISTERED = True
             return ("DejaVuSans", "DejaVuSans-Bold")
     return ("Helvetica", "Helvetica-Bold")
+
+
+def _weekend_minutes_for_shift(shift: Shift, tz_name: str) -> int:
+    zone = ZoneInfo(tz_name)
+    start = shift.start_datetime
+    end = shift.end_datetime
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=timezone.utc)
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=timezone.utc)
+    cursor = start.astimezone(timezone.utc)
+    end_utc = end.astimezone(timezone.utc)
+    weekend_seconds = 0.0
+    while cursor < end_utc:
+        local_cursor = cursor.astimezone(zone)
+        next_day_local = datetime.combine(local_cursor.date() + timedelta(days=1), time.min, tzinfo=zone)
+        segment_end = min(end_utc, next_day_local.astimezone(timezone.utc))
+        if local_cursor.weekday() >= 5:
+            weekend_seconds += (segment_end - cursor).total_seconds()
+        cursor = segment_end
+    return int(round(weekend_seconds / 60))
 
 
 REPORT_TITLES = {
@@ -803,6 +824,8 @@ def export_monthly_roster_pdf(
         raise ValueError("Data de sfârșit trebuie să fie după data de început.")
     if start_date.year != end_date.year or start_date.month != end_date.month:
         raise ValueError("Graficul lunar trebuie să acopere o singură lună.")
+    tz_name = get_setting("timezone", "Europe/Bucharest")
+    roster_code_aliases = {"MORNING": "S1", "AFTERNOON": "S2", "NIGHT": "S3"}
 
     people_query = Personnel.query.filter(Personnel.employment_status != "inactive")
     if department_id:
@@ -829,6 +852,10 @@ def export_monthly_roster_pdf(
     shifts_by_person_day: dict[tuple[int, date], list[Shift]] = {}
     counts_by_type_day: dict[tuple[int, date], int] = {}
     planned_minutes_by_person: dict[int, int] = {person_id: 0 for person_id in person_ids}
+    weekend_minutes_by_person: dict[int, int] = {person_id: 0 for person_id in person_ids}
+    shift_totals_by_person: dict[int, dict[str, int]] = {
+        person_id: {"S1": 0, "S2": 0, "S3": 0} for person_id in person_ids
+    }
     daily_total: dict[date, int] = {}
     for shift in shifts:
         if shift.shift_date < start_date or shift.shift_date > end_date:
@@ -841,6 +868,11 @@ def export_monthly_roster_pdf(
             key = (shift.personnel_id, shift.shift_date)
             shifts_by_person_day.setdefault(key, []).append(shift)
             planned_minutes_by_person[shift.personnel_id] += shift.duration_minutes
+            weekend_minutes_by_person[shift.personnel_id] += _weekend_minutes_for_shift(shift, tz_name)
+            code = (shift.shift_type.code if shift.shift_type else "").upper()
+            roster_code = roster_code_aliases.get(code, code)
+            if roster_code in shift_totals_by_person[shift.personnel_id]:
+                shift_totals_by_person[shift.personnel_id][roster_code] += 1
 
     dates: list[date] = []
     cur = start_date
@@ -964,8 +996,12 @@ def export_monthly_roster_pdf(
         Paragraph("Nume și prenume", header_style),
         Paragraph("Grad", header_style),
         *[Paragraph(f"{day_names[day.weekday()]}<br/>{day.day}", header_style) for day in dates],
+        Paragraph("Total<br/>S1", header_style),
+        Paragraph("Total<br/>S2", header_style),
+        Paragraph("Total<br/>S3", header_style),
         Paragraph("Normă<br/>ore", header_style),
-        Paragraph("Ore<br/>planificate", header_style),
+        Paragraph("Planificate /<br/>total lună", header_style),
+        Paragraph("Weekend /<br/>total lună", header_style),
     ]]
 
     for index, person in enumerate(people, start=1):
@@ -981,7 +1017,7 @@ def export_monthly_roster_pdf(
                 for shift in cell_shifts:
                     shift_type = shift.shift_type
                     code = (shift_type.code if shift_type else "TURĂ").upper()
-                    known = {"MORNING": "S1", "AFTERNOON": "S2", "NIGHT": "S3", "STANDARD": "STD", "SPECIAL": "SP", "CUSTOM": "C"}
+                    known = {**roster_code_aliases, "STANDARD": "STD", "SPECIAL": "SP", "CUSTOM": "C"}
                     cell_codes.append(known.get(code, code[:4]))
             cell_codes.extend(sorted(leave_codes_by_person_day.get((person.id, day), set())))
             if not cell_codes:
@@ -989,21 +1025,26 @@ def export_monthly_roster_pdf(
                 continue
             row.append(Paragraph("<br/>".join(escape(code) for code in cell_codes), day_style))
         row.extend([
+            Paragraph(str(shift_totals_by_person[person.id]["S1"]), total_style),
+            Paragraph(str(shift_totals_by_person[person.id]["S2"]), total_style),
+            Paragraph(str(shift_totals_by_person[person.id]["S3"]), total_style),
             Paragraph(str(norm_hours_by_person[person.id]), total_style),
-            Paragraph(f"{planned_minutes_by_person[person.id] / 60:.1f}", total_style),
+            Paragraph(f"{planned_minutes_by_person[person.id] / 60:.1f} / {norm_hours_by_person[person.id]:.1f}", total_style),
+            Paragraph(f"{weekend_minutes_by_person[person.id] / 60:.1f} / {norm_hours_by_person[person.id]:.1f}", total_style),
         ])
         table_data.append(row)
 
     for shift_type in shift_types:
+        display_code = roster_code_aliases.get(shift_type.code.upper(), shift_type.code.upper())
         row = [
             Paragraph("", day_style),
-            Paragraph(f"Schimbul {escape(shift_type.name)} ({escape(shift_type.code)})", cell_style),
+            Paragraph(f"Schimbul {escape(shift_type.name)} ({escape(display_code)})", cell_style),
             Paragraph("", cell_style),
         ]
         for day in dates:
             count = counts_by_type_day.get((shift_type.id, day), 0)
             row.append(Paragraph(str(count) if count else "", day_style))
-        row.extend([Paragraph("", day_style), Paragraph("", day_style)])
+        row.extend([Paragraph("", day_style) for _ in range(6)])
         table_data.append(row)
 
     for leave_code, leave_name in (("CO", "Concediu de odihnă"), ("CM", "Concediu medical"), ("CP", "Concediu parental")):
@@ -1015,7 +1056,7 @@ def export_monthly_roster_pdf(
         for day in dates:
             people_on_leave = leave_people_by_code_day.get((leave_code, day), set())
             row.append(Paragraph(str(len(people_on_leave)) if people_on_leave else "0", day_style))
-        row.extend([Paragraph("", day_style), Paragraph("", day_style)])
+        row.extend([Paragraph("", day_style) for _ in range(6)])
         table_data.append(row)
 
     table_data.append([
@@ -1023,24 +1064,29 @@ def export_monthly_roster_pdf(
         Paragraph("Total lunar", total_style),
         Paragraph("", day_style),
         *[Paragraph(str(daily_total.get(day, 0)), total_style) for day in dates],
+        Paragraph(str(sum(values["S1"] for values in shift_totals_by_person.values())), total_style),
+        Paragraph(str(sum(values["S2"] for values in shift_totals_by_person.values())), total_style),
+        Paragraph(str(sum(values["S3"] for values in shift_totals_by_person.values())), total_style),
         Paragraph(str(sum(norm_hours_by_person.values())), total_style),
-        Paragraph(f"{sum(planned_minutes_by_person.values()) / 60:.1f}", total_style),
+        Paragraph(f"{sum(planned_minutes_by_person.values()) / 60:.1f} / {sum(norm_hours_by_person.values()):.1f}", total_style),
+        Paragraph(f"{sum(weekend_minutes_by_person.values()) / 60:.1f} / {sum(norm_hours_by_person.values()):.1f}", total_style),
     ])
 
     avail_width = page_size[0] - 2 * margin
     fixed_widths = [8 * mm, 60 * mm, 19 * mm]
-    trailing_widths = [18 * mm, 22 * mm]
+    trailing_widths = [10 * mm, 10 * mm, 10 * mm, 14 * mm, 25 * mm, 25 * mm]
     day_width = (avail_width - sum(fixed_widths) - sum(trailing_widths)) / max(1, len(dates))
     col_widths = fixed_widths + [day_width] * len(dates) + trailing_widths
     table = Table(table_data, colWidths=col_widths, repeatRows=1, hAlign="LEFT")
-    table.setStyle(TableStyle([
+    table_style = [
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#24364B")),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
         ("BACKGROUND", (0, 1), (-1, len(people)), colors.white),
         ("BACKGROUND", (0, len(people) + 1), (-1, -2), colors.HexColor("#F1F4F7")),
         ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#DCEBFA")),
-        ("BACKGROUND", (-2, 1), (-2, -1), colors.HexColor("#EEF2F6")),
-        ("BACKGROUND", (-1, 1), (-1, -1), colors.HexColor("#FFF3D6")),
+        ("BACKGROUND", (-3, 1), (-3, -1), colors.HexColor("#EEF2F6")),
+        ("BACKGROUND", (-2, 1), (-2, -1), colors.HexColor("#FFF3D6")),
+        ("BACKGROUND", (-1, 1), (-1, -1), colors.HexColor("#DCE7C8")),
         ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#AAB5C1")),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("ALIGN", (0, 0), (0, -1), "CENTER"),
@@ -1049,10 +1095,19 @@ def export_monthly_roster_pdf(
         ("RIGHTPADDING", (0, 0), (-1, -1), 1.2),
         ("TOPPADDING", (0, 0), (-1, -1), 1.6),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 1.6),
-    ]))
+    ]
+    for day_index, day in enumerate(dates):
+        if day.weekday() >= 5:
+            column_index = 3 + day_index
+            table_style.extend([
+                ("BACKGROUND", (column_index, 1), (column_index, -1), colors.HexColor("#C5D88F")),
+                ("BACKGROUND", (column_index, 0), (column_index, 0), colors.HexColor("#8FAA48")),
+                ("TEXTCOLOR", (column_index, 0), (column_index, 0), colors.HexColor("#17220C")),
+            ])
+    table.setStyle(TableStyle(table_style))
 
     weekday_label = f"Normă: 8 ore × {business_days} zile lucrătoare, minus zilele aprobate CO / CM / CP"
-    legend = " · ".join(f"{st.code}: {st.name}" for st in shift_types)
+    legend = " · ".join(f"{roster_code_aliases.get(st.code.upper(), st.code.upper())}: {st.name}" for st in shift_types)
     story = [
         Paragraph("GRAFICUL LUNAR DE SERVICIU", title_style),
         Paragraph(f"{escape(dept_name)} · {escape(month_label)}", subtitle_style),
