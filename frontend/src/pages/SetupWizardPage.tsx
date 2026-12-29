@@ -37,7 +37,7 @@ export function SetupWizardPage() {
 
   const [form, setForm] = useState({
     app_name: "Police Staff Manager",
-    department_name: "Secția 4 Poliție Iași",
+    department_name: "",
     department_id: "S4-IS-01",
     default_timezone: "Europe/Bucharest",
     default_language: "ro",
@@ -157,7 +157,7 @@ export function SetupWizardPage() {
                       id="department_name"
                       value={form.department_name}
                       onChange={(e) => setForm({ ...form, department_name: e.target.value })}
-                      placeholder="Ex: Secția 4 Poliție Iași"
+                      placeholder="Ex: Unitatea de poliție"
                     />
                   </div>
                   <div className="space-y-1.5">

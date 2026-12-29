@@ -21,6 +21,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { readUrlInt, useUrlParams } from "@/lib/urlParams";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn, formatDateTimeRO } from "@/lib/utils";
 import type { Department, Personnel, ShiftType, Team } from "@/types";
@@ -56,6 +57,7 @@ type RulesTab = "rules" | "templates" | "priorities" | "simulator" | "history";
 export function RulesDashboard() {
   const { hasPermission } = useAuth();
   const qc = useQueryClient();
+  const { searchParams, updateUrlParams } = useUrlParams();
 
   const canCreate = hasPermission("rules.create");
   const canEdit = hasPermission("rules.edit");
@@ -64,21 +66,30 @@ export function RulesDashboard() {
   const canSimulate = hasPermission("rules.simulate");
   const canManagePriorities = hasPermission("rules.manage_priorities");
 
-  const [activeTab, setActiveTab] = useState<RulesTab>("rules");
+  const rawTab = searchParams.get("tab");
+  const validTabs: RulesTab[] = ["rules", "templates", "priorities", "simulator", "history"];
+  const activeTab: RulesTab =
+    rawTab && validTabs.includes(rawTab as RulesTab) && (rawTab !== "simulator" || canSimulate)
+      ? (rawTab as RulesTab)
+      : "rules";
+  const setActiveTab = (tab: RulesTab) => updateUrlParams({ tab: tab === "rules" ? null : tab });
   const [builderOpen, setBuilderOpen] = useState(false);
   const [editingRule, setEditingRule] = useState<SchedulingRule | null>(null);
   const [templateDraft, setTemplateDraft] = useState<RuleDraftPayload | null>(null);
   const [viewingRule, setViewingRule] = useState<SchedulingRule | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SchedulingRule | null>(null);
-  const [simRuleId, setSimRuleId] = useState<number | null>(null);
+  const rawSimRuleId = searchParams.get("rule");
+  const simRuleId = rawSimRuleId && /^\d+$/.test(rawSimRuleId) ? Number(rawSimRuleId) : null;
 
   // Filters & sorting
-  const [search, setSearch] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
-  const [sortBy, setSortBy] = useState<"priority" | "name" | "last_executed_at">("priority");
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
-  const [page, setPage] = useState(1);
+  const search = searchParams.get("q") || "";
+  const categoryFilter = searchParams.get("category") || "";
+  const statusFilter = searchParams.get("status") || "";
+  const rawSortBy = searchParams.get("sort") || "priority";
+  const sortBy: "priority" | "name" | "last_executed_at" =
+    rawSortBy === "name" || rawSortBy === "last_executed_at" ? rawSortBy : "priority";
+  const sortDir = searchParams.get("dir") === "desc" ? "desc" : "asc";
+  const page = readUrlInt(searchParams, "page", 1);
 
   const qs = new URLSearchParams({
     page: String(page),
@@ -199,16 +210,15 @@ export function RulesDashboard() {
   };
 
   const handleTestRule = (r: SchedulingRule) => {
-    setSimRuleId(r.id);
-    setActiveTab("simulator");
+    updateUrlParams({ rule: r.id, tab: "simulator" });
   };
 
   const toggleSort = (col: "priority" | "name" | "last_executed_at") => {
-    if (sortBy === col) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-    else {
-      setSortBy(col);
-      setSortDir("asc");
-    }
+    updateUrlParams({
+      sort: col,
+      dir: sortBy === col && sortDir === "asc" ? "desc" : "asc",
+      page: null,
+    });
   };
 
   const items = rulesData?.items ?? [];
@@ -402,20 +412,14 @@ export function RulesDashboard() {
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   value={search}
-                  onChange={(e) => {
-                    setSearch(e.target.value);
-                    setPage(1);
-                  }}
+                  onChange={(e) => updateUrlParams({ q: e.target.value || null, page: null }, { replace: true })}
                   placeholder="Caută după denumire, descriere..."
                   className="pl-9"
                 />
               </div>
               <SelectNative
                 value={categoryFilter}
-                onChange={(e) => {
-                  setCategoryFilter(e.target.value);
-                  setPage(1);
-                }}
+                onChange={(e) => updateUrlParams({ category: e.target.value || null, page: null })}
               >
                 <option value="">Toate categoriile</option>
                 {(metaData?.categories ?? []).map((c) => (
@@ -426,10 +430,7 @@ export function RulesDashboard() {
               </SelectNative>
               <SelectNative
                 value={statusFilter}
-                onChange={(e) => {
-                  setStatusFilter(e.target.value);
-                  setPage(1);
-                }}
+                onChange={(e) => updateUrlParams({ status: e.target.value || null, page: null })}
               >
                 <option value="">Toate statusurile</option>
                 <option value="active">Active</option>
@@ -720,7 +721,7 @@ export function RulesDashboard() {
                   page={rulesData.page}
                   pages={rulesData.pages}
                   total={rulesData.total}
-                  onPageChange={setPage}
+                  onPageChange={(nextPage) => updateUrlParams({ page: nextPage > 1 ? nextPage : null })}
                 />
               )}
             </>

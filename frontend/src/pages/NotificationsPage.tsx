@@ -1,9 +1,10 @@
-import React, { useState } from "react";
+import React from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Bell, CheckCheck, ExternalLink, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
+import { useUrlParams } from "@/lib/urlParams";
 import { NOTIFICATION_TYPE_LABELS } from "@/lib/labels";
 import { cn, formatDateTimeRO } from "@/lib/utils";
 import type { NotificationItem } from "@/types";
@@ -15,7 +16,8 @@ import { Badge } from "@/components/ui/badge";
 export function NotificationsPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [unreadOnly, setUnreadOnly] = useState(false);
+  const { searchParams, updateUrlParams } = useUrlParams();
+  const unreadOnly = searchParams.get("unread") === "1";
 
   const { data, isLoading } = useQuery({
     queryKey: ["notifications-list", unreadOnly],
@@ -62,7 +64,7 @@ export function NotificationsPage() {
             <Button
               variant={unreadOnly ? "accent" : "outline"}
               size="sm"
-              onClick={() => setUnreadOnly((v) => !v)}
+              onClick={() => updateUrlParams({ unread: unreadOnly ? null : "1" })}
             >
               {unreadOnly ? "Doar necitite" : "Toate notificările"}
             </Button>

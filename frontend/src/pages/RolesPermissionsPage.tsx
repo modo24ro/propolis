@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Lock, Plus, Save, ShieldCheck, Trash2 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { useUrlParams } from "@/lib/urlParams";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
 import type { PermissionItem, RoleItem } from "@/types";
@@ -39,9 +40,12 @@ const MODULE_LABELS: Record<string, string> = {
 export function RolesPermissionsPage() {
   const { hasPermission } = useAuth();
   const qc = useQueryClient();
+  const { searchParams, updateUrlParams } = useUrlParams();
   const canManage = hasPermission("roles.manage");
 
-  const [selectedRoleId, setSelectedRoleId] = useState<number | null>(null);
+  const rawSelectedRoleId = searchParams.get("role");
+  const selectedRoleId = rawSelectedRoleId && /^\d+$/.test(rawSelectedRoleId) ? Number(rawSelectedRoleId) : null;
+  const setSelectedRoleId = (id: number | null) => updateUrlParams({ role: id });
   const [checkedPerms, setCheckedPerms] = useState<Set<string>>(new Set());
   const [roleDesc, setRoleDesc] = useState("");
   const [saving, setSaving] = useState(false);

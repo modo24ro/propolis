@@ -1,7 +1,7 @@
-import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FileBarChart2, FileSpreadsheet, FileText, Printer } from "lucide-react";
 import { api } from "@/lib/api";
+import { useUrlParams } from "@/lib/urlParams";
 import { REPORT_SUMMARY_LABELS } from "@/lib/labels";
 import { addDays, getMondayOfWeek, toISODateLocal } from "@/lib/utils";
 import type { Department, Personnel, ReportPreview, Team } from "@/types";
@@ -25,12 +25,14 @@ const REPORT_TYPES = [
 
 export function ReportsPage() {
   const mon = getMondayOfWeek(new Date());
-  const [reportType, setReportType] = useState("weekly_schedule");
-  const [startDate, setStartDate] = useState(toISODateLocal(mon));
-  const [endDate, setEndDate] = useState(toISODateLocal(addDays(mon, 6)));
-  const [departmentId, setDepartmentId] = useState("");
-  const [teamId, setTeamId] = useState("");
-  const [personnelId, setPersonnelId] = useState("");
+  const { searchParams, updateUrlParams } = useUrlParams();
+  const rawReportType = searchParams.get("type") || "weekly_schedule";
+  const reportType = REPORT_TYPES.some((item) => item.id === rawReportType) ? rawReportType : "weekly_schedule";
+  const startDate = searchParams.get("start") || toISODateLocal(mon);
+  const endDate = searchParams.get("end") || toISODateLocal(addDays(mon, 6));
+  const departmentId = searchParams.get("department") || "";
+  const teamId = searchParams.get("team") || "";
+  const personnelId = searchParams.get("personnel") || "";
 
   const qs = new URLSearchParams({
     type: reportType,
@@ -108,18 +110,15 @@ export function ReportsPage() {
               value={reportType}
               onChange={(e) => {
                 const next = e.target.value;
-                setReportType(next);
                 const today = new Date();
                 if (next === "daily_schedule") {
                   const iso = toISODateLocal(today);
-                  setStartDate(iso);
-                  setEndDate(iso);
+                  updateUrlParams({ type: next, start: iso, end: iso });
                 } else if (next === "monthly_schedule") {
                   const f = new Date(today.getFullYear(), today.getMonth(), 1);
                   const l = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-                  setStartDate(toISODateLocal(f));
-                  setEndDate(toISODateLocal(l));
-                }
+                  updateUrlParams({ type: next, start: toISODateLocal(f), end: toISODateLocal(l) });
+                } else updateUrlParams({ type: next });
               }}
             >
               {REPORT_TYPES.map((r) => (
@@ -131,7 +130,7 @@ export function ReportsPage() {
           </div>
           <div className="space-y-1">
             <Label>Data început</Label>
-            <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+            <Input type="date" value={startDate} onChange={(e) => updateUrlParams({ start: e.target.value || null })} />
           </div>
           <div className="space-y-1">
             <Label>Data sfârșit</Label>
@@ -139,12 +138,12 @@ export function ReportsPage() {
               type="date"
               value={reportType === "daily_schedule" ? startDate : endDate}
               disabled={reportType === "daily_schedule"}
-              onChange={(e) => setEndDate(e.target.value)}
+              onChange={(e) => updateUrlParams({ end: e.target.value || null })}
             />
           </div>
           <div className="space-y-1">
             <Label>Departament</Label>
-            <SelectNative value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
+            <SelectNative value={departmentId} onChange={(e) => updateUrlParams({ department: e.target.value || null })}>
               <option value="">Toate</option>
               {(deptsData?.items ?? []).map((d) => (
                 <option key={d.id} value={d.id}>
@@ -155,7 +154,7 @@ export function ReportsPage() {
           </div>
           <div className="space-y-1">
             <Label>Echipă / Personal</Label>
-            <SelectNative value={teamId} onChange={(e) => setTeamId(e.target.value)}>
+            <SelectNative value={teamId} onChange={(e) => updateUrlParams({ team: e.target.value || null })}>
               <option value="">Toate echipele</option>
               {(teamsData?.items ?? []).map((t) => (
                 <option key={t.id} value={t.id}>
@@ -170,7 +169,7 @@ export function ReportsPage() {
               <PersonnelSelect
                 personnel={personnelData?.items ?? []}
                 value={personnelId}
-                onChange={setPersonnelId}
+                onChange={(value) => updateUrlParams({ personnel: value || null })}
                 emptyOptionLabel="Tot personalul"
               />
             </div>

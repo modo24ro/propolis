@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { formatAuditAction } from "@/lib/labels";
+import { useUrlParams } from "@/lib/urlParams";
 import { useAuth } from "@/contexts/AuthContext";
 import { useI18n } from "@/i18n";
 import { cn, formatDateRO, formatDateTimeRO, getInitials } from "@/lib/utils";
@@ -32,8 +33,15 @@ export function PersonnelProfilePage() {
   const { t } = useI18n();
   const qc = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const [activeTab, setActiveTab] = useState<"info" | "schedule" | "availability" | "audit">("info");
+  const { searchParams, updateUrlParams } = useUrlParams();
+  const rawTab = searchParams.get("tab");
+  const hasAuditTab = hasPermission("audit.view");
+  const activeTab: "info" | "schedule" | "availability" | "audit" =
+    rawTab === "schedule" || rawTab === "availability" || (rawTab === "audit" && hasAuditTab)
+      ? rawTab
+      : "info";
+  const setActiveTab = (tab: "info" | "schedule" | "availability" | "audit") =>
+    updateUrlParams({ tab: tab === "info" ? null : tab });
   const [uploading, setUploading] = useState(false);
 
   const { data, isLoading } = useQuery({

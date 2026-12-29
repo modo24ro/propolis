@@ -15,6 +15,7 @@ import {
   UsersRound,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { useUrlParams } from "@/lib/urlParams";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn, getInitials } from "@/lib/utils";
 import type { Department, EmploymentStatus, Personnel, Team, TeamMemberSummary } from "@/types";
@@ -62,6 +63,7 @@ const MAX_COLLAPSED_MEMBERS = 5;
 export function TeamsPage() {
   const { hasPermission } = useAuth();
   const qc = useQueryClient();
+  const { searchParams, updateUrlParams } = useUrlParams();
   const canManage = hasPermission("teams.manage");
 
   const [quickGroupOpen, setQuickGroupOpen] = useState(false);
@@ -70,8 +72,12 @@ export function TeamsPage() {
   const [deleteTarget, setDeleteTarget] = useState<Team | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // Expanded member list state per team card
-  const [expandedTeamIds, setExpandedTeamIds] = useState<Record<number, boolean>>({});
+  const expandedTeamIds = Object.fromEntries(
+    (searchParams.get("expanded") || "")
+      .split(",")
+      .filter((id) => /^\d+$/.test(id))
+      .map((id) => [Number(id), true])
+  ) as Record<number, boolean>;
 
   // Manage team members modal state
   const [membersModalTeam, setMembersModalTeam] = useState<Team | null>(null);
@@ -407,12 +413,19 @@ export function TeamsPage() {
                         {members.length > MAX_COLLAPSED_MEMBERS && (
                           <button
                             type="button"
-                            onClick={() =>
-                              setExpandedTeamIds((prev) => ({
-                                ...prev,
-                                [tm.id]: !prev[tm.id],
-                              }))
-                            }
+                            onClick={() => {
+                              const expandedIds = new Set(
+                                (searchParams.get("expanded") || "")
+                                  .split(",")
+                                  .filter((id) => /^\d+$/.test(id))
+                                  .map(Number)
+                              );
+                              if (expandedIds.has(tm.id)) expandedIds.delete(tm.id);
+                              else expandedIds.add(tm.id);
+                              updateUrlParams({
+                                expanded: Array.from(expandedIds).sort((a, b) => a - b).join(",") || null,
+                              });
+                            }}
                             className="flex w-full items-center justify-center gap-1 rounded-md py-1 text-[11px] font-semibold text-[#2878D0] hover:bg-[#2878D0]/8 transition-colors"
                           >
                             {isExpanded ? (

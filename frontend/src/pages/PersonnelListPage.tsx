@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -17,6 +17,7 @@ import {
   Users,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { readUrlInt, useUrlParams } from "@/lib/urlParams";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatDateRO, getInitials } from "@/lib/utils";
 import type { Department, EmploymentStatus, Personnel, Team } from "@/types";
@@ -74,17 +75,17 @@ const COMMON_RANKS = [
 ];
 
 export function PersonnelListPage() {
-  const [searchParams] = useSearchParams();
   const { hasPermission } = useAuth();
   const qc = useQueryClient();
-
-  const [search, setSearch] = useState("");
-  const [rankFilter, setRankFilter] = useState("");
-  const [teamFilter, setTeamFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState(searchParams.get("status") || "");
-  const [sortBy, setSortBy] = useState("last_name");
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
-  const [page, setPage] = useState(1);
+  const { searchParams, updateUrlParams } = useUrlParams();
+  const search = searchParams.get("q") || "";
+  const rankFilter = searchParams.get("rank") || "";
+  const teamFilter = searchParams.get("team") || "";
+  const statusFilter = searchParams.get("status") || "";
+  const rawSortBy = searchParams.get("sort") || "last_name";
+  const sortBy = ["last_name", "rank"].includes(rawSortBy) ? rawSortBy : "last_name";
+  const sortDir = searchParams.get("dir") === "desc" ? "desc" : "asc";
+  const page = readUrlInt(searchParams, "page", 1);
 
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [formOpen, setFormOpen] = useState(false);
@@ -285,12 +286,11 @@ export function PersonnelListPage() {
   };
 
   const toggleSort = (col: string) => {
-    if (sortBy === col) {
-      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-    } else {
-      setSortBy(col);
-      setSortDir("asc");
-    }
+    updateUrlParams({
+      sort: col,
+      dir: sortBy === col && sortDir === "asc" ? "desc" : "asc",
+      page: null,
+    });
   };
 
   return (
@@ -331,20 +331,14 @@ export function PersonnelListPage() {
             <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
             <Input
               value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
-              }}
+              onChange={(e) => updateUrlParams({ q: e.target.value || null, page: null }, { replace: true })}
               placeholder="Caută după nume, matricolă, grad sau funcție..."
               className="pl-9"
             />
           </div>
           <SelectNative
             value={rankFilter}
-            onChange={(e) => {
-              setRankFilter(e.target.value);
-              setPage(1);
-            }}
+            onChange={(e) => updateUrlParams({ rank: e.target.value || null, page: null })}
           >
             <option value="">Toate gradele</option>
             {(data?.ranks ?? []).map((r) => (
@@ -355,10 +349,7 @@ export function PersonnelListPage() {
           </SelectNative>
           <SelectNative
             value={teamFilter}
-            onChange={(e) => {
-              setTeamFilter(e.target.value);
-              setPage(1);
-            }}
+            onChange={(e) => updateUrlParams({ team: e.target.value || null, page: null })}
           >
             <option value="">Toate echipele</option>
             {(teamsData?.items ?? []).map((tm) => (
@@ -369,10 +360,7 @@ export function PersonnelListPage() {
           </SelectNative>
           <SelectNative
             value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value);
-              setPage(1);
-            }}
+            onChange={(e) => updateUrlParams({ status: e.target.value || null, page: null })}
           >
             <option value="">Toate statusurile</option>
             <option value="active">Activ</option>
@@ -680,7 +668,7 @@ export function PersonnelListPage() {
             page={data?.page ?? 1}
             pages={data?.pages ?? 1}
             total={data?.total ?? 0}
-            onPageChange={setPage}
+            onPageChange={(nextPage) => updateUrlParams({ page: nextPage > 1 ? nextPage : null })}
           />
         </>
       )}

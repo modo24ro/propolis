@@ -18,6 +18,7 @@ import {
   UsersRound,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { useUrlParams } from "@/lib/urlParams";
 import { useAuth } from "@/contexts/AuthContext";
 import { useI18n } from "@/i18n";
 import { addDays, cn, formatDateRO, getInitials, getMondayOfWeek, toISODateLocal } from "@/lib/utils";
@@ -65,14 +66,36 @@ export function SchedulePage() {
   const { hasPermission } = useAuth();
   const { t } = useI18n();
   const qc = useQueryClient();
-
-  const [viewMode, setViewMode] = useState<CalendarViewMode>("weekly");
-  const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
-  const [teamFilter, setTeamFilter] = useState<string>("");
-  const [deptFilter, setDeptFilter] = useState<string>("");
-  const [shiftTypeFilter, setShiftTypeFilter] = useState<string>("");
-  const [quickAssignOpen, setQuickAssignOpen] = useState(false);
-  const [conflictsOpen, setConflictsOpen] = useState(false);
+  const { searchParams, updateUrlParams } = useUrlParams();
+  const rawViewMode = searchParams.get("view");
+  const viewMode: CalendarViewMode = ["daily", "weekly", "monthly", "personnel", "teams"].includes(rawViewMode || "")
+    ? (rawViewMode as CalendarViewMode)
+    : "weekly";
+  const setViewMode = (value: CalendarViewMode) =>
+    updateUrlParams({ view: value === "weekly" ? null : value });
+  const todayIso = toISODateLocal(new Date());
+  const rawAnchorDate = searchParams.get("date") || todayIso;
+  const parsedAnchorDate = /^\d{4}-\d{2}-\d{2}$/.test(rawAnchorDate)
+    ? new Date(`${rawAnchorDate}T12:00:00`)
+    : new Date();
+  const anchorDate = Number.isNaN(parsedAnchorDate.getTime()) ? new Date() : parsedAnchorDate;
+  const setAnchorDate = (value: Date) => updateUrlParams({ date: toISODateLocal(value) });
+  const teamFilter = searchParams.get("team") || "";
+  const deptFilter = searchParams.get("department") || "";
+  const shiftTypeFilter = searchParams.get("shiftType") || "";
+  const setTeamFilter = (value: string) => updateUrlParams({ team: value || null });
+  const setDeptFilter = (value: string) => updateUrlParams({ department: value || null });
+  const setShiftTypeFilter = (value: string) => updateUrlParams({ shiftType: value || null });
+  const quickAssignOpen = searchParams.get("quickAssign") === "1";
+  const setQuickAssignOpen = (next: boolean | ((current: boolean) => boolean)) => {
+    const value = typeof next === "function" ? next(quickAssignOpen) : next;
+    updateUrlParams({ quickAssign: value ? "1" : null });
+  };
+  const conflictsOpen = searchParams.get("conflicts") === "1";
+  const setConflictsOpen = (next: boolean | ((current: boolean) => boolean)) => {
+    const value = typeof next === "function" ? next(conflictsOpen) : next;
+    updateUrlParams({ conflicts: value ? "1" : null });
+  };
 
   // Shift modal state
   const [shiftModalOpen, setShiftModalOpen] = useState(false);
@@ -210,8 +233,7 @@ export function SchedulePage() {
   };
 
   const jumpToDaily = (dateIso: string) => {
-    setAnchorDate(new Date(`${dateIso}T12:00:00`));
-    setViewMode("daily");
+    updateUrlParams({ date: dateIso, view: "daily" });
   };
 
   // Move / Reassign handler with automatic audited override prompt on warning
@@ -567,7 +589,7 @@ export function SchedulePage() {
                   key={st.id}
                   type="button"
                   onClick={() =>
-                    setShiftTypeFilter((cur) => (cur === String(st.id) ? "" : String(st.id)))
+                    setShiftTypeFilter(shiftTypeFilter === String(st.id) ? "" : String(st.id))
                   }
                   className={cn(
                     "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 transition-colors",

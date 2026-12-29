@@ -15,6 +15,7 @@ import {
   UserX,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { readUrlInt, useUrlParams } from "@/lib/urlParams";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatDateRO, formatDateTimeRO } from "@/lib/utils";
 import type { PermissionItem, RoleItem, User } from "@/types";
@@ -40,13 +41,13 @@ import {
 export function UsersPage() {
   const { user: currentUser, hasPermission } = useAuth();
   const qc = useQueryClient();
-
-  const [search, setSearch] = useState("");
-  const [roleFilter, setRoleFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
-  const [sortBy, setSortBy] = useState("created_at");
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
-  const [page, setPage] = useState(1);
+  const { searchParams, updateUrlParams } = useUrlParams();
+  const search = searchParams.get("q") || "";
+  const roleFilter = searchParams.get("role") || "";
+  const statusFilter = searchParams.get("status") || "";
+  const sortBy = searchParams.get("sort") || "created_at";
+  const sortDir = searchParams.get("dir") === "asc" ? "asc" : "desc";
+  const page = readUrlInt(searchParams, "page", 1);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<User | null>(null);
@@ -233,11 +234,11 @@ export function UsersPage() {
   };
 
   const toggleSort = (col: string) => {
-    if (sortBy === col) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-    else {
-      setSortBy(col);
-      setSortDir("asc");
-    }
+    updateUrlParams({
+      sort: col,
+      dir: sortBy === col && sortDir === "asc" ? "desc" : "asc",
+      page: null,
+    });
   };
 
   return (
@@ -260,15 +261,12 @@ export function UsersPage() {
             <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
             <Input
               value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
-              }}
+              onChange={(e) => updateUrlParams({ q: e.target.value || null, page: null }, { replace: true })}
               placeholder="Caută după nume, utilizator sau email..."
               className="pl-9"
             />
           </div>
-          <SelectNative value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
+          <SelectNative value={roleFilter} onChange={(e) => updateUrlParams({ role: e.target.value || null, page: null })}>
             <option value="">Toate rolurile</option>
             {roles.map((r) => (
               <option key={r.id} value={r.id}>
@@ -276,7 +274,7 @@ export function UsersPage() {
               </option>
             ))}
           </SelectNative>
-          <SelectNative value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <SelectNative value={statusFilter} onChange={(e) => updateUrlParams({ status: e.target.value || null, page: null })}>
             <option value="">Toate statusurile</option>
             <option value="active">Activi</option>
             <option value="inactive">Inactivi</option>
@@ -472,7 +470,7 @@ export function UsersPage() {
             page={data?.page ?? 1}
             pages={data?.pages ?? 1}
             total={data?.total ?? 0}
-            onPageChange={setPage}
+            onPageChange={(nextPage) => updateUrlParams({ page: nextPage > 1 ? nextPage : null })}
           />
         </>
       )}

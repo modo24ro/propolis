@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ChevronDown,
@@ -8,6 +8,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { readUrlInt, useUrlParams } from "@/lib/urlParams";
 import { cn, formatDateRO, formatDateTimeRO } from "@/lib/utils";
 import {
   OPERATION_LABELS_RO,
@@ -21,11 +22,13 @@ import { Input, SelectNative } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export function RuleExecutionHistory() {
-  const [search, setSearch] = useState("");
-  const [resultFilter, setResultFilter] = useState("");
-  const [matchedOnly, setMatchedOnly] = useState(false);
-  const [page, setPage] = useState(1);
-  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const { searchParams, updateUrlParams } = useUrlParams();
+  const search = searchParams.get("historyQ") || "";
+  const resultFilter = searchParams.get("historyResult") || "";
+  const matchedOnly = searchParams.get("historyMatched") === "1";
+  const page = readUrlInt(searchParams, "historyPage", 1);
+  const expandedValue = searchParams.get("historyExpanded");
+  const expandedId = expandedValue && /^\d+$/.test(expandedValue) ? Number(expandedValue) : null;
 
   const qs = new URLSearchParams({
     page: String(page),
@@ -56,20 +59,14 @@ export function RuleExecutionHistory() {
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
-              }}
+              onChange={(e) => updateUrlParams({ historyQ: e.target.value || null, historyPage: null }, { replace: true })}
               placeholder="Caută regulă, personal, utilizator..."
               className="pl-9"
             />
           </div>
           <SelectNative
             value={resultFilter}
-            onChange={(e) => {
-              setResultFilter(e.target.value);
-              setPage(1);
-            }}
+            onChange={(e) => updateUrlParams({ historyResult: e.target.value || null, historyPage: null })}
           >
             <option value="">Toate rezultatele</option>
             <option value="BLOCKED">Blocată</option>
@@ -82,10 +79,7 @@ export function RuleExecutionHistory() {
             <input
               type="checkbox"
               checked={matchedOnly}
-              onChange={(e) => {
-                setMatchedOnly(e.target.checked);
-                setPage(1);
-              }}
+              onChange={(e) => updateUrlParams({ historyMatched: e.target.checked ? "1" : null, historyPage: null })}
               className="h-4 w-4 accent-[#2878D0]"
             />
             Doar execuții unde condițiile au fost îndeplinite
@@ -154,7 +148,7 @@ export function RuleExecutionHistory() {
                       </span>
                       <button
                         type="button"
-                        onClick={() => setExpandedId(expanded ? null : ex.id)}
+                        onClick={() => updateUrlParams({ historyExpanded: expanded ? null : ex.id })}
                         className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium hover:bg-muted"
                       >
                         Detalii {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -214,7 +208,7 @@ export function RuleExecutionHistory() {
           page={data.page}
           pages={data.pages}
           total={data.total}
-          onPageChange={setPage}
+          onPageChange={(nextPage) => updateUrlParams({ historyPage: nextPage > 1 ? nextPage : null })}
         />
       )}
     </div>

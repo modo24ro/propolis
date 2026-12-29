@@ -21,6 +21,7 @@ import {
   UserX,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { useUrlParams } from "@/lib/urlParams";
 import { useAuth } from "@/contexts/AuthContext";
 import { useI18n } from "@/i18n";
 import { addDays, cn, formatDateRO, getInitials, toISODateLocal } from "@/lib/utils";
@@ -79,17 +80,29 @@ export function AvailabilityPage() {
   const { hasPermission } = useAuth();
   const { t } = useI18n();
   const qc = useQueryClient();
-
-  const [viewMode, setViewMode] = useState<AvailabilityViewMode>(() => {
-    const saved = localStorage.getItem("psm_availability_view");
-    if (saved === "list" || saved === "calendar_personnel" || saved === "calendar_month") {
-      return saved;
-    }
-    return "list";
-  });
+  const { searchParams, updateUrlParams } = useUrlParams();
+  const savedView = localStorage.getItem("psm_availability_view");
+  const fallbackView: AvailabilityViewMode =
+    savedView === "calendar_personnel" || savedView === "calendar_month" ? savedView : "list";
+  const rawViewMode = searchParams.get("view");
+  const viewMode: AvailabilityViewMode =
+    rawViewMode === "list" || rawViewMode === "calendar_personnel" || rawViewMode === "calendar_month" || rawViewMode === "absent_today"
+      ? rawViewMode
+      : fallbackView;
+  const rawPreviousView = searchParams.get("previousView");
+  const persistedPreviousView =
+    rawPreviousView === "calendar_personnel" || rawPreviousView === "calendar_month" || rawPreviousView === "list"
+      ? rawPreviousView
+      : fallbackView;
   const previousViewRef = useRef<"list" | "calendar_personnel" | "calendar_month">(
-    viewMode === "absent_today" ? "list" : viewMode
+    viewMode === "absent_today" ? persistedPreviousView : viewMode
   );
+  const setViewMode = (mode: AvailabilityViewMode) => {
+    updateUrlParams({
+      view: mode,
+      previousView: mode === "absent_today" ? (viewMode === "absent_today" ? previousViewRef.current : viewMode) : null,
+    });
+  };
 
   const [absentHoverOpen, setAbsentHoverOpen] = useState(false);
   const hoverTimerRef = useRef<number | null>(null);
@@ -128,16 +141,21 @@ export function AvailabilityPage() {
     }
   };
 
-  const [monthAnchor, setMonthAnchor] = useState<Date>(() => {
-    const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth(), 1);
-  });
-
-  const [search, setSearch] = useState("");
-  const [teamFilter, setTeamFilter] = useState("");
-  const [typeFilter, setTypeFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
-  const [onlyWithRecords, setOnlyWithRecords] = useState(false);
+  const rawMonth = searchParams.get("month");
+  const monthMatch = rawMonth?.match(/^(\d{4})-(\d{2})$/);
+  const monthAnchor = monthMatch
+    ? new Date(Number(monthMatch[1]), Number(monthMatch[2]) - 1, 1)
+    : new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+  const search = searchParams.get("q") || "";
+  const teamFilter = searchParams.get("team") || "";
+  const typeFilter = searchParams.get("type") || "";
+  const statusFilter = searchParams.get("status") || "";
+  const onlyWithRecords = searchParams.get("withRecords") === "1";
+  const setSearch = (value: string) => updateUrlParams({ q: value || null }, { replace: true });
+  const setTeamFilter = (value: string) => updateUrlParams({ team: value || null });
+  const setTypeFilter = (value: string) => updateUrlParams({ type: value || null });
+  const setStatusFilter = (value: string) => updateUrlParams({ status: value || null });
+  const setOnlyWithRecords = (value: boolean) => updateUrlParams({ withRecords: value ? "1" : null });
 
   const [quickLeaveOpen, setQuickLeaveOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
@@ -342,12 +360,13 @@ export function AvailabilityPage() {
   }, [absentTodayRecords]);
 
   const shiftMonth = (delta: number) => {
-    setMonthAnchor((prev) => new Date(prev.getFullYear(), prev.getMonth() + delta, 1));
+    const next = new Date(monthAnchor.getFullYear(), monthAnchor.getMonth() + delta, 1);
+    updateUrlParams({ month: `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}` });
   };
 
   const jumpToCurrentMonth = () => {
     const now = new Date();
-    setMonthAnchor(new Date(now.getFullYear(), now.getMonth(), 1));
+    updateUrlParams({ month: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}` });
   };
 
   const monthLabel = `${MONTH_NAMES_RO[monthAnchor.getMonth()]} ${monthAnchor.getFullYear()}`;

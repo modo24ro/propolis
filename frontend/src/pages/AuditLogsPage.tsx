@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ClipboardList, Download, Eye, Search } from "lucide-react";
 import { api } from "@/lib/api";
 import { formatAuditAction, formatAuditEntity } from "@/lib/labels";
+import { readUrlInt, useUrlParams } from "@/lib/urlParams";
 import { formatDateTimeRO } from "@/lib/utils";
 import type { AuditLogEntry } from "@/types";
 import {
@@ -22,12 +23,13 @@ import {
 } from "@/components/ui/dialog";
 
 export function AuditLogsPage() {
-  const [search, setSearch] = useState("");
-  const [entityType, setEntityType] = useState("");
-  const [actionType, setActionType] = useState("");
-  const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
-  const [page, setPage] = useState(1);
+  const { searchParams, updateUrlParams } = useUrlParams();
+  const search = searchParams.get("q") || "";
+  const entityType = searchParams.get("entity") || "";
+  const actionType = searchParams.get("action") || "";
+  const startDate = searchParams.get("from") || "";
+  const endDate = searchParams.get("to") || "";
+  const page = readUrlInt(searchParams, "page", 1);
   const [inspectEntry, setInspectEntry] = useState<AuditLogEntry | null>(null);
 
   const qs = new URLSearchParams({
@@ -77,20 +79,14 @@ export function AuditLogsPage() {
             <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
             <Input
               value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
-              }}
+              onChange={(e) => updateUrlParams({ q: e.target.value || null, page: null }, { replace: true })}
               placeholder="Caută acțiune, utilizator, descriere, IP..."
               className="pl-9"
             />
           </div>
           <SelectNative
             value={entityType}
-            onChange={(e) => {
-              setEntityType(e.target.value);
-              setPage(1);
-            }}
+            onChange={(e) => updateUrlParams({ entity: e.target.value || null, page: null })}
           >
             <option value="">Toate entitățile</option>
             {(data?.entity_types ?? []).map((et) => (
@@ -101,10 +97,7 @@ export function AuditLogsPage() {
           </SelectNative>
           <SelectNative
             value={actionType}
-            onChange={(e) => {
-              setActionType(e.target.value);
-              setPage(1);
-            }}
+            onChange={(e) => updateUrlParams({ action: e.target.value || null, page: null })}
           >
             <option value="">Toate acțiunile</option>
             {(data?.action_types ?? []).map((at) => (
@@ -117,13 +110,13 @@ export function AuditLogsPage() {
             <Input
               type="date"
               value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
+              onChange={(e) => updateUrlParams({ from: e.target.value || null, page: null })}
               title="De la"
             />
             <Input
               type="date"
               value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
+              onChange={(e) => updateUrlParams({ to: e.target.value || null, page: null })}
               title="Până la"
             />
           </div>
@@ -212,7 +205,7 @@ export function AuditLogsPage() {
             page={data?.page ?? 1}
             pages={data?.pages ?? 1}
             total={data?.total ?? 0}
-            onPageChange={setPage}
+            onPageChange={(nextPage) => updateUrlParams({ page: nextPage > 1 ? nextPage : null })}
           />
         </>
       )}
