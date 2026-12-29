@@ -40,7 +40,7 @@ import {
 } from "@/components/ui/dialog";
 
 export function UsersPage() {
-  const { user: currentUser, hasPermission } = useAuth();
+  const { user: currentUser, hasPermission, setUser } = useAuth();
   const qc = useQueryClient();
   const { searchParams, updateUrlParams } = useUrlParams();
   const search = searchParams.get("q") || "";
@@ -187,6 +187,10 @@ export function UsersPage() {
       );
       toast.success(result.message);
       setDisconnectTarget(null);
+      if (disconnectTarget.id === currentUser?.id) {
+        setUser(null);
+        return;
+      }
       await qc.invalidateQueries({ queryKey: ["users-list"] });
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Deconectarea utilizatorului a eșuat.");
@@ -394,7 +398,7 @@ export function UsersPage() {
                               >
                                 <KeyRound className="h-3.5 w-3.5" />
                               </Button>
-                              {u.is_logged_in && u.id !== currentUser?.id && (
+                              {u.is_logged_in && (
                                 <Button
                                   variant="ghost"
                                   size="icon-sm"
@@ -509,7 +513,7 @@ export function UsersPage() {
                         >
                           Parolă
                         </Button>
-                        {u.is_logged_in && u.id !== currentUser?.id && (
+                        {u.is_logged_in && (
                           <Button
                             variant="outline"
                             size="sm"
@@ -693,7 +697,9 @@ export function UsersPage() {
         open={Boolean(disconnectTarget)}
         onOpenChange={(o) => !o && setDisconnectTarget(null)}
         title="Deconectare utilizator"
-        description={`Sesiunile active ale contului @${disconnectTarget?.username} vor fi revocate. Utilizatorul va fi scos din aplicație la următoarea cerere.`}
+        description={disconnectTarget?.id === currentUser?.id
+          ? "Sesiunea ta va fi închisă, vei fi delogat și trimis la pagina de autentificare."
+          : `Sesiunile active ale contului @${disconnectTarget?.username} vor fi revocate. Utilizatorul va fi scos din aplicație la următoarea cerere.`}
         confirmLabel="Deconectează"
         variant="default"
         onConfirm={handleDisconnect}

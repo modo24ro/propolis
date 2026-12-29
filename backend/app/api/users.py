@@ -1,5 +1,6 @@
 import re
 from flask import Blueprint, g, jsonify, request
+from flask_jwt_extended import unset_jwt_cookies
 from sqlalchemy import asc, desc, func, or_
 
 from app.extensions import db
@@ -295,8 +296,6 @@ def disconnect_user(user_id: int):
     user = db.session.get(User, user_id)
     if not user:
         return jsonify({"error": "Utilizatorul nu a fost găsit."}), 404
-    if user.id == actor.id:
-        return jsonify({"error": "Nu vă puteți deconecta propriul cont din această listă."}), 400
     if _is_superadmin(user) and not _is_superadmin(actor):
         return jsonify({"error": "Nu puteți deconecta un cont de Super Administrator."}), 403
 
@@ -318,12 +317,15 @@ def disconnect_user(user_id: int):
         new_value={"revoked_sessions": len(active_sessions)},
     )
     db.session.commit()
-    return jsonify(
+    response = jsonify(
         {
             "message": f"Sesiunile active ale utilizatorului @{user.username} au fost închise.",
             "revoked_count": len(active_sessions),
         }
     )
+    if user.id == actor.id:
+        unset_jwt_cookies(response)
+    return response
 
 
 @users_bp.post("/<int:user_id>/reset-password")
