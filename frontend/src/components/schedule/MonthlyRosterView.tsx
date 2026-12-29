@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { AlertCircle, CalendarRange, Check, ChevronDown, Clock3, Plus, Printer, Tags, Users } from "lucide-react";
+import { AlertCircle, CalendarRange, Check, ChevronDown, Clock3, GripVertical, Plus, Printer, Tags, Users } from "lucide-react";
 import type { Personnel, PersonnelAvailability, Shift, ShiftType } from "@/types";
 import { cn, DAY_NAMES_SHORT_RO, formatDateRO, toISODateLocal } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -71,6 +71,8 @@ export function MonthlyRosterView({
   const [selectedPersonnel, setSelectedPersonnel] = useState<Set<number>>(new Set());
   const [labelsOpen, setLabelsOpen] = useState(false);
   const [cellMenu, setCellMenu] = useState<{ dateIso: string; personnelId: number } | null>(null);
+  const [draggedShiftTypeId, setDraggedShiftTypeId] = useState<number | null>(null);
+  const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
   const days = useMemo(() => {
     const count = new Date(anchorDate.getFullYear(), anchorDate.getMonth() + 1, 0).getDate();
     return Array.from({ length: count }, (_, index) => new Date(anchorDate.getFullYear(), anchorDate.getMonth(), index + 1));
@@ -217,6 +219,35 @@ export function MonthlyRosterView({
     setCellMenu({ dateIso, personnelId });
   };
 
+  const handleShiftTypeDragStart = (event: React.DragEvent<HTMLButtonElement>, type: ShiftType) => {
+    if (!canCreate) {
+      event.preventDefault();
+      return;
+    }
+    event.dataTransfer.effectAllowed = "copy";
+    event.dataTransfer.setData("application/x-propolis-shift-type", String(type.id));
+    event.dataTransfer.setData("text/plain", String(type.id));
+    setDraggedShiftTypeId(type.id);
+  };
+
+  const handleCellDrop = (event: React.DragEvent<HTMLTableCellElement>, dateIso: string, personnelId: number) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setDropTargetKey(null);
+    setDraggedShiftTypeId(null);
+    if (!canCreate) return;
+
+    const typeId = Number(event.dataTransfer.getData("application/x-propolis-shift-type") || event.dataTransfer.getData("text/plain"));
+    const type = activeShiftTypes.find((item) => item.id === typeId);
+    if (!type) return;
+
+    if (type.default_start_time && type.default_end_time) {
+      onAssign(dateIso, [personnelId], type.id);
+    } else {
+      onOpenShiftEditor(dateIso, personnelId, type.id);
+    }
+  };
+
   const cellMenuPerson = cellMenu ? personnel.find((person) => person.id === cellMenu.personnelId) : undefined;
   const cellMenuAvailability = cellMenu
     ? availabilityByPersonDay.get(`${cellMenu.personnelId}:${cellMenu.dateIso}`) || []
@@ -295,6 +326,62 @@ export function MonthlyRosterView({
         </div>
       )}
 
+      {canCreate && (
+        <div className="space-y-2 rounded-xl border bg-card p-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <div className="flex items-center gap-2 text-xs font-semibold">
+              <Tags className="h-4 w-4 text-[#2878D0]" />
+              Etichete de program
+            </div>
+            <span className="text-[11px] text-muted-foreground">Trage o etichetă peste celula angajatului și a zilei dorite.</span>
+          </div>
+          {activeShiftTypes.length === 0 ? (
+            <p className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">Nu există etichete active.</p>
+          ) : (
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {activeShiftTypes.map((type) => (
+                <button
+                  key={type.id}
+                  type="button"
+                  draggable
+                  aria-label={`Trage ${shortShiftCode(type.code)} ${type.name} peste o celulă`}
+                  aria-pressed={selectedShiftTypeId === type.id}
+                  title={type.default_start_time && type.default_end_time
+                    ? `${type.name} · ${type.default_start_time}–${type.default_end_time}. Trage peste o celulă pentru alocare.`
+                    : `${type.name}. Trage peste o celulă pentru a configura intervalul.`}
+                  onClick={() => {
+                    if (type.default_start_time && type.default_end_time) setSelectedShiftTypeId(type.id);
+                  }}
+                  onDragStart={(event) => handleShiftTypeDragStart(event, type)}
+                  onDragEnd={() => {
+                    setDraggedShiftTypeId(null);
+                    setDropTargetKey(null);
+                  }}
+                  className={cn(
+                    "flex min-w-[170px] shrink-0 cursor-grab items-center gap-2.5 rounded-lg border bg-background px-2.5 py-2 text-left transition-colors active:cursor-grabbing",
+                    selectedShiftTypeId === type.id && "border-[#2878D0]/50 bg-[#2878D0]/[0.04]",
+                    draggedShiftTypeId === type.id && "opacity-50"
+                  )}
+                >
+                  <GripVertical className="h-4 w-4 shrink-0 text-muted-foreground/60" />
+                  <span className="flex h-8 min-w-9 shrink-0 items-center justify-center rounded px-1.5 font-mono text-xs font-bold" style={colorWash(type.color)}>
+                    {shortShiftCode(type.code)}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-xs font-semibold">{type.name}</span>
+                    <span className="block text-[10px] text-muted-foreground">
+                      {type.default_start_time && type.default_end_time
+                        ? `${type.default_start_time}–${type.default_end_time}${type.crosses_midnight ? " (+1 zi)" : ""}`
+                        : "Interval de configurat"}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="overflow-hidden rounded-xl border bg-card shadow-sm">
         <div className="overflow-auto">
           <table className="w-max min-w-full border-collapse text-[11px] leading-tight">
@@ -349,6 +436,7 @@ export function MonthlyRosterView({
                     </td>
                     {days.map((day, dayIndex) => {
                       const iso = dayIsos[dayIndex];
+                      const dropKey = `${person.id}:${iso}`;
                       const cellShifts = shiftsByPersonDay.get(`${person.id}:${iso}`) || [];
                       const firstShift = cellShifts[0];
                       const cellAvailabilities = availabilityByPersonDay.get(`${person.id}:${iso}`) || [];
@@ -365,7 +453,25 @@ export function MonthlyRosterView({
                         : "#16A36A";
                       const weekend = day.getDay() === 0 || day.getDay() === 6;
                       return (
-                        <td key={iso} className={cn("border-r p-0.5 text-center", weekend && "bg-emerald-500/[0.035]")}>
+                        <td
+                          key={iso}
+                          onDragOver={(event) => {
+                            if (!canCreate || draggedShiftTypeId === null) return;
+                            event.preventDefault();
+                            event.dataTransfer.dropEffect = "copy";
+                            setDropTargetKey(dropKey);
+                          }}
+                          onDragLeave={(event) => {
+                            if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+                            setDropTargetKey((current) => current === dropKey ? null : current);
+                          }}
+                          onDrop={(event) => handleCellDrop(event, iso, person.id)}
+                          className={cn(
+                            "border-r p-0.5 text-center transition-colors",
+                            weekend && "bg-emerald-500/[0.035]",
+                            draggedShiftTypeId !== null && dropTargetKey === dropKey && "bg-[#2878D0]/10 ring-2 ring-inset ring-[#2878D0]"
+                          )}
+                        >
                           {firstShift ? (
                             <button
                               type="button"
