@@ -13,7 +13,8 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from xml.sax.saxutils import escape
 
 from app.models.organization import Department, Personnel, Team
 from app.models.scheduling import Shift, ShiftType
@@ -557,3 +558,235 @@ def export_report_pdf(report_data: dict) -> bytes:
 
     doc.build(story, onFirstPage=_draw_footer, onLaterPages=_draw_footer)
     return buf.getvalue()
+
+
+def export_personnel_schedule_pdf(
+    start_date: date,
+    end_date: date,
+    department_id: int | None = None,
+    team_id: int | None = None,
+    personnel_id: int | None = None,
+) -> bytes:
+    """Export shift schedules with a new section starting on a page per officer."""
+    if end_date < start_date:
+        raise ValueError("Data de sfârșit trebuie să fie după data de început.")
+
+    people_query = Personnel.query
+    if department_id:
+        people_query = people_query.filter(Personnel.department_id == department_id)
+    if team_id:
+        people_query = people_query.filter(Personnel.team_id == team_id)
+    if personnel_id:
+        people_query = people_query.filter(Personnel.id == personnel_id)
+    people = people_query.order_by(Personnel.last_name.asc(), Personnel.first_name.asc()).all()
+    if not people:
+        raise ValueError("Nu există polițiști pentru filtrele selectate.")
+
+    person_ids = [person.id for person in people]
+    shifts = (
+        Shift.query.filter(
+            Shift.personnel_id.in_(person_ids),
+            Shift.status != "cancelled",
+            Shift.shift_date >= start_date,
+            Shift.shift_date <= end_date,
+        )
+        .order_by(Shift.personnel_id.asc(), Shift.shift_date.asc(), Shift.start_datetime.asc())
+        .all()
+    )
+    shifts_by_person: dict[int, list[Shift]] = {person_id: [] for person_id in person_ids}
+    for shift in shifts:
+        if shift.personnel_id in shifts_by_person:
+            shifts_by_person[shift.personnel_id].append(shift)
+
+    reg_font, bold_font = _register_unicode_fonts()
+    tz_name = get_setting("timezone", "Europe/Bucharest")
+    dept_name = get_setting("department_name", "Secția 4 Poliție Iași")
+    app_name = get_setting("app_name", "ProPolIS")
+    generated_at = datetime.now(ZoneInfo(tz_name)).strftime("%d.%m.%Y %H:%M")
+    page_size = landscape(A4)
+    margin = 12 * mm
+    out = io.BytesIO()
+    doc = SimpleDocTemplate(
+        out,
+        pagesize=page_size,
+        leftMargin=margin,
+        rightMargin=margin,
+        topMargin=13 * mm,
+        bottomMargin=14 * mm,
+        title=f"Program ture personal {_fmt_date(start_date)} - {_fmt_date(end_date)}",
+        author=dept_name,
+    )
+
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "PersonnelScheduleTitle",
+        parent=styles["Heading1"],
+        fontName=bold_font,
+        fontSize=15,
+        leading=19,
+        textColor=colors.HexColor("#101C2C"),
+        spaceAfter=2 * mm,
+    )
+    person_style = ParagraphStyle(
+        "PersonnelSchedulePerson",
+        parent=styles["Normal"],
+        fontName=bold_font,
+        fontSize=10,
+        leading=14,
+        textColor=colors.HexColor("#24364B"),
+        spaceAfter=1 * mm,
+    )
+    meta_style = ParagraphStyle(
+        "PersonnelScheduleMeta",
+        parent=styles["Normal"],
+        fontName=reg_font,
+        fontSize=8,
+        leading=11,
+        textColor=colors.HexColor("#475569"),
+        spaceAfter=3 * mm,
+    )
+    cell_style = ParagraphStyle(
+        "PersonnelScheduleCell",
+        parent=styles["Normal"],
+        fontName=reg_font,
+        fontSize=7.5,
+        leading=9,
+        textColor=colors.HexColor("#101C2C"),
+    )
+    head_style = ParagraphStyle(
+        "PersonnelScheduleHead",
+        parent=styles["Normal"],
+        fontName=bold_font,
+        fontSize=7.5,
+        leading=9,
+        textColor=colors.white,
+    )
+    small_style = ParagraphStyle(
+        "PersonnelScheduleSummary",
+        parent=styles["Normal"],
+        fontName=reg_font,
+        fontSize=8,
+        leading=10,
+        textColor=colors.HexColor("#101C2C"),
+    )
+
+    story = []
+    avail_width = page_size[0] - 2 * margin
+    col_widths = [24 * mm, 31 * mm, 17 * mm, 47 * mm, 40 * mm, 74 * mm, 24 * mm]
+    # Keep the table within the printable area if the paper size or margins change.
+    width_total = sum(col_widths)
+    if width_total > avail_width:
+        scale = avail_width / width_total
+        col_widths = [width * scale for width in col_widths]
+
+    for index, person in enumerate(people):
+        if index:
+            story.append(PageBreak())
+
+        person_shifts = shifts_by_person[person.id]
+        total_minutes = sum(shift.duration_minutes for shift in person_shifts)
+        night_count = sum(
+            1
+            for shift in person_shifts
+            if shift.shift_type and (shift.shift_type.code == "NIGHT" or shift.shift_type.crosses_midnight)
+        )
+        department = person.department.name if person.department else dept_name
+        team = person.team.name if person.team else "Fără echipă"
+
+        story.append(Paragraph(escape(department), meta_style))
+        story.append(Paragraph("Programul turelor", title_style))
+        story.append(Paragraph(escape(person.full_name), person_style))
+        story.append(
+            Paragraph(
+                f"Matricolă: <b>{escape(person.badge_number or '—')}</b>"
+                f" &nbsp;|&nbsp; Grad: <b>{escape(person.rank or '—')}</b>"
+                f" &nbsp;|&nbsp; Funcție: <b>{escape(person.position or '—')}</b>"
+                f" &nbsp;|&nbsp; Echipă: <b>{escape(team)}</b>",
+                meta_style,
+            )
+        )
+        story.append(
+            Paragraph(
+                f"Perioadă: <b>{_fmt_date(start_date)} – {_fmt_date(end_date)}</b>"
+                f" &nbsp;|&nbsp; Generat la: <b>{generated_at}</b>",
+                meta_style,
+            )
+        )
+
+        summary = Table(
+            [[
+                Paragraph(f"Ture planificate: <b>{len(person_shifts)}</b>", small_style),
+                Paragraph(f"Total ore: <b>{total_minutes / 60:.1f} h</b>", small_style),
+                Paragraph(f"Ture de noapte: <b>{night_count}</b>", small_style),
+            ]],
+            colWidths=[avail_width / 3] * 3,
+        )
+        summary.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F3F5F8")),
+                    ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+                    ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 7),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+                    ("TOPPADDING", (0, 0), (-1, -1), 6),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                ]
+            )
+        )
+        story.extend([summary, Spacer(1, 4 * mm)])
+
+        table_data = [[
+            Paragraph(label, head_style)
+            for label in ("Data", "Interval", "Ore", "Tip tură", "Echipă", "Locație / sector", "Status")
+        ]]
+        for shift in person_shifts:
+            shift_data = shift.to_dict(tz_name=tz_name)
+            interval = f"{shift_data['start_time']} – {shift_data['end_time']}"
+            if shift_data["crosses_midnight"]:
+                interval += " (+1 zi)"
+            values = [
+                _fmt_date(shift.shift_date),
+                interval,
+                f"{shift.duration_minutes / 60:.1f} h",
+                shift.shift_type.name if shift.shift_type else "—",
+                shift.team.name if shift.team else "Fără echipă",
+                shift.location or "—",
+                STATUS_LABELS.get(shift.status, shift.status),
+            ]
+            table_data.append([Paragraph(escape(str(value)), cell_style) for value in values])
+
+        if not person_shifts:
+            table_data.append(
+                [Paragraph("Nu există ture planificate pentru perioada selectată.", cell_style)]
+                + [""] * 6
+            )
+
+        shifts_table = Table(table_data, colWidths=col_widths, repeatRows=1, hAlign="LEFT")
+        shifts_table.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#101C2C")),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F3F5F8")]),
+                    ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                ]
+            )
+        )
+        story.append(shifts_table)
+
+    def _draw_footer(canvas, doc_obj):
+        canvas.saveState()
+        canvas.setFont(reg_font, 7.5)
+        canvas.setFillColor(colors.HexColor("#64748B"))
+        canvas.drawString(margin, 8 * mm, f"{app_name} — {dept_name} (Document de uz intern)")
+        canvas.drawRightString(page_size[0] - margin, 8 * mm, f"Pagina {doc_obj.page}")
+        canvas.restoreState()
+
+    doc.build(story, onFirstPage=_draw_footer, onLaterPages=_draw_footer)
+    return out.getvalue()

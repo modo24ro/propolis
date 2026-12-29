@@ -103,6 +103,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "backup.policy_update": "Actualizare politică backup",
   "backup.upload": "Încărcare arhivă backup",
   "report.export_pdf": "Export raport PDF",
+  "report.export_personnel_schedule_pdf": "Export PDF program ture personal",
   "report.export_xlsx": "Export raport Excel",
   "report.export_csv": "Export raport CSV",
 };

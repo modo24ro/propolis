@@ -10,6 +10,7 @@ from app.services.reports import (
     export_report_csv,
     export_report_excel,
     export_report_pdf,
+    export_personnel_schedule_pdf as build_personnel_schedule_pdf,
     generate_report_data,
 )
 from app.services.settings_helper import get_setting
@@ -104,4 +105,37 @@ def export_report():
         content,
         mimetype="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename_base}.csv"'},
+    )
+
+
+@reports_bp.get("/personnel-schedule-pdf")
+@require_permission("reports.view")
+def export_personnel_schedule():
+    try:
+        _, start_d, end_d, dept_id, team_id, person_id = _parse_report_params()
+        content = build_personnel_schedule_pdf(start_d, end_d, dept_id, team_id, person_id)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    log_audit(
+        action_type="report.export_personnel_schedule_pdf",
+        entity_type="report",
+        entity_label=f"Program ture personal ({start_d.isoformat()} – {end_d.isoformat()})",
+        new_value={
+            "format": "pdf",
+            "report_type": "personnel_schedule",
+            "start_date": start_d.isoformat(),
+            "end_date": end_d.isoformat(),
+            "department_id": dept_id,
+            "team_id": team_id,
+            "personnel_id": person_id,
+        },
+    )
+    db.session.commit()
+
+    filename = f"program_ture_personal_{start_d.strftime('%Y%m%d')}_{end_d.strftime('%Y%m%d')}.pdf"
+    return Response(
+        content,
+        mimetype="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

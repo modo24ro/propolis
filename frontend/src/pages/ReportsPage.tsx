@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { FileBarChart2, FileSpreadsheet, FileText, Printer } from "lucide-react";
+import { CalendarDays, FileBarChart2, FileSpreadsheet, FileText, Printer } from "lucide-react";
 import { api } from "@/lib/api";
 import { useUrlParams } from "@/lib/urlParams";
 import { REPORT_SUMMARY_LABELS } from "@/lib/labels";
@@ -65,6 +65,18 @@ export function ReportsPage() {
     window.open(`/api/v1/reports/export?${qs}&format=${format}`, "_blank");
   };
 
+  const triggerPersonnelScheduleExport = () => {
+    const exportParams = new URLSearchParams({
+      type: "personnel_activity",
+      start_date: startDate,
+      end_date: reportType === "daily_schedule" ? startDate : endDate,
+      ...(departmentId ? { department_id: departmentId } : {}),
+      ...(teamId ? { team_id: teamId } : {}),
+      ...(reportType === "personnel_activity" && personnelId ? { personnel_id: personnelId } : {}),
+    });
+    window.open(`/api/v1/reports/personnel-schedule-pdf?${exportParams}`, "_blank");
+  };
+
   const handlePrint = () => {
     const prevTitle = document.title;
     if (report) {
@@ -86,6 +98,14 @@ export function ReportsPage() {
             <>
               <Button variant="accent" size="sm" onClick={() => triggerExport("pdf")}>
                 <FileText className="h-4 w-4" /> Export PDF
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={triggerPersonnelScheduleExport}
+                title="Exportă turele din perioada selectată, cu pagină separată pentru fiecare polițist"
+              >
+                <CalendarDays className="h-4 w-4" /> PDF program ture
               </Button>
               <Button variant="outline" size="sm" onClick={() => triggerExport("xlsx")}>
                 <FileSpreadsheet className="h-4 w-4" /> Excel
