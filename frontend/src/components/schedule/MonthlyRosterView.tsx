@@ -1,0 +1,529 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { AlertCircle, CalendarRange, Check, ChevronDown, Clock3, Plus, Printer, Tags, Users } from "lucide-react";
+import type { Personnel, PersonnelAvailability, Shift, ShiftType } from "@/types";
+import { cn, DAY_NAMES_SHORT_RO, formatDateRO, toISODateLocal } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { ShiftLabelManagerModal } from "@/components/schedule/ShiftLabelManagerModal";
+import { useI18n } from "@/i18n";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+
+interface MonthlyRosterViewProps {
+  anchorDate: Date;
+  personnel: Personnel[];
+  shifts: Shift[];
+  availabilities: PersonnelAvailability[];
+  shiftTypes: ShiftType[];
+  canCreate: boolean;
+  canEdit: boolean;
+  canExport: boolean;
+  canManageLabels: boolean;
+  exporting: boolean;
+  onExportPdf: () => void;
+  onLabelCreated: () => void;
+  onAssign: (dateIso: string, personnelIds: number[], shiftTypeId: number) => void;
+  onOpenShiftEditor: (dateIso: string, personnelId: number, shiftTypeId: number) => void;
+  onEditShift: (shift: Shift) => void;
+}
+
+const DAY_COL_WIDTH = 40;
+
+function shortShiftCode(code: string) {
+  const known: Record<string, string> = {
+    MORNING: "M",
+    AFTERNOON: "A",
+    NIGHT: "N",
+    STANDARD: "STD",
+    SPECIAL: "SP",
+    CUSTOM: "C",
+  };
+  return known[code] || code.slice(0, 4);
+}
+
+function colorWash(color: string) {
+  return { backgroundColor: `${color}20`, color };
+}
+
+export function MonthlyRosterView({
+  anchorDate,
+  personnel,
+  shifts,
+  availabilities,
+  shiftTypes,
+  canCreate,
+  canEdit,
+  canExport,
+  canManageLabels,
+  exporting,
+  onExportPdf,
+  onLabelCreated,
+  onAssign,
+  onOpenShiftEditor,
+  onEditShift,
+}: MonthlyRosterViewProps) {
+  const { t } = useI18n();
+  const [selectedPersonnel, setSelectedPersonnel] = useState<Set<number>>(new Set());
+  const [labelsOpen, setLabelsOpen] = useState(false);
+  const [cellMenu, setCellMenu] = useState<{ dateIso: string; personnelId: number } | null>(null);
+  const days = useMemo(() => {
+    const count = new Date(anchorDate.getFullYear(), anchorDate.getMonth() + 1, 0).getDate();
+    return Array.from({ length: count }, (_, index) => new Date(anchorDate.getFullYear(), anchorDate.getMonth(), index + 1));
+  }, [anchorDate.getFullYear(), anchorDate.getMonth()]);
+  const dayIsos = useMemo(() => days.map(toISODateLocal), [days]);
+  const anchorDateIso = toISODateLocal(anchorDate);
+  const [selectedDate, setSelectedDate] = useState(() => dayIsos.includes(anchorDateIso) ? anchorDateIso : dayIsos[0] || "");
+  const activeShiftTypes = useMemo(
+    () => shiftTypes.filter((type) => type.is_active).sort((a, b) => a.sort_order - b.sort_order),
+    [shiftTypes]
+  );
+  const availableShiftTypes = useMemo(
+    () => activeShiftTypes.filter((type) => type.default_start_time && type.default_end_time),
+    [activeShiftTypes]
+  );
+  const [selectedShiftTypeId, setSelectedShiftTypeId] = useState<number | null>(null);
+
+  useEffect(() => {
+    setSelectedDate(dayIsos.includes(anchorDateIso) ? anchorDateIso : dayIsos[0] || "");
+  }, [anchorDateIso, dayIsos]);
+
+  useEffect(() => {
+    if (!availableShiftTypes.some((type) => type.id === selectedShiftTypeId)) {
+      setSelectedShiftTypeId(availableShiftTypes[0]?.id ?? null);
+    }
+  }, [availableShiftTypes, selectedShiftTypeId]);
+
+  useEffect(() => {
+    const visibleIds = new Set(personnel.map((person) => person.id));
+    setSelectedPersonnel((current) => new Set(Array.from(current).filter((id) => visibleIds.has(id))));
+  }, [personnel]);
+
+  const shiftsByPersonDay = useMemo(() => {
+    const map = new Map<string, Shift[]>();
+    for (const shift of shifts) {
+      if (shift.status === "cancelled" || shift.personnel_id === null) continue;
+      const key = `${shift.personnel_id}:${shift.shift_date}`;
+      map.set(key, [...(map.get(key) || []), shift]);
+    }
+    return map;
+  }, [shifts]);
+
+  const shiftsByTypeDay = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const shift of shifts) {
+      if (shift.status === "cancelled") continue;
+      const key = `${shift.shift_type_id}:${shift.shift_date}`;
+      map.set(key, (map.get(key) || 0) + 1);
+    }
+    return map;
+  }, [shifts]);
+
+  const availabilityByPersonDay = useMemo(() => {
+    const map = new Map<string, PersonnelAvailability[]>();
+    for (const availability of availabilities) {
+      if (availability.status === "rejected" || availability.availability_type === "available") continue;
+      for (const dateIso of dayIsos) {
+        if (availability.start_date > dateIso || availability.end_date < dateIso) continue;
+        const key = `${availability.personnel_id}:${dateIso}`;
+        map.set(key, [...(map.get(key) || []), availability]);
+      }
+    }
+    return map;
+  }, [availabilities, dayIsos]);
+
+  const leaveCountsByCodeDay = useMemo(() => {
+    const marked = new Map<string, Set<number>>();
+    const codeByType = { vacation: "CO", medical_leave: "CM", parental_leave: "CP" } as const;
+    for (const availability of availabilities) {
+      if (
+        availability.status === "rejected" ||
+        !(availability.availability_type in codeByType)
+      ) continue;
+      const code = codeByType[availability.availability_type as keyof typeof codeByType];
+      for (const dateIso of dayIsos) {
+        if (availability.start_date > dateIso || availability.end_date < dateIso) continue;
+        const key = `${code}:${dateIso}`;
+        const peopleForDay = marked.get(key) || new Set<number>();
+        peopleForDay.add(availability.personnel_id);
+        marked.set(key, peopleForDay);
+      }
+    }
+    const counts = new Map<string, number>();
+    for (const [key, ids] of marked) counts.set(key, ids.size);
+    return counts;
+  }, [availabilities, dayIsos]);
+
+  const personHours = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const shift of shifts) {
+      if (shift.status === "cancelled" || shift.personnel_id === null) continue;
+      map.set(shift.personnel_id, (map.get(shift.personnel_id) || 0) + shift.duration_hours);
+    }
+    return map;
+  }, [shifts]);
+
+  const weekdayNorm = useMemo(() => {
+    const weekdays = days.filter((day) => day.getDay() !== 0 && day.getDay() !== 6).length;
+    return weekdays * 8;
+  }, [days]);
+
+  const personNormHours = useMemo(() => {
+    const leaveWeekdays = new Map<number, Set<string>>();
+    for (const availability of availabilities) {
+      if (
+        availability.status !== "approved" ||
+        !["vacation", "medical_leave", "parental_leave"].includes(availability.availability_type)
+      ) continue;
+      for (const day of days) {
+        const iso = toISODateLocal(day);
+        if (day.getDay() === 0 || day.getDay() === 6 || iso < availability.start_date || iso > availability.end_date) continue;
+        const markedDays = leaveWeekdays.get(availability.personnel_id) || new Set<string>();
+        markedDays.add(iso);
+        leaveWeekdays.set(availability.personnel_id, markedDays);
+      }
+    }
+    return new Map(personnel.map((person) => [
+      person.id,
+      Math.max(0, weekdayNorm - (leaveWeekdays.get(person.id)?.size || 0) * 8),
+    ]));
+  }, [availabilities, days, personnel, weekdayNorm]);
+
+  const totalPlannedHours = personnel.reduce((total, person) => total + (personHours.get(person.id) || 0), 0);
+  const totalNormHours = Array.from(personNormHours.values()).reduce((total, hours) => total + hours, 0);
+  const selectedIds = Array.from(selectedPersonnel);
+  const selectedType = availableShiftTypes.find((type) => type.id === selectedShiftTypeId);
+  const allSelected = personnel.length > 0 && personnel.every((person) => selectedPersonnel.has(person.id));
+
+  const togglePerson = (id: number) => {
+    setSelectedPersonnel((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const assignToSelected = () => {
+    if (!selectedDate || !selectedShiftTypeId || selectedIds.length === 0) return;
+    onAssign(selectedDate, selectedIds, selectedShiftTypeId);
+  };
+
+  const assignOne = (dateIso: string, personnelId: number) => {
+    setCellMenu({ dateIso, personnelId });
+  };
+
+  const cellMenuPerson = cellMenu ? personnel.find((person) => person.id === cellMenu.personnelId) : undefined;
+  const cellMenuAvailability = cellMenu
+    ? availabilityByPersonDay.get(`${cellMenu.personnelId}:${cellMenu.dateIso}`) || []
+    : [];
+
+  const monthLabel = new Intl.DateTimeFormat("ro-RO", { month: "long", year: "numeric" }).format(anchorDate);
+
+  return (
+    <section className="space-y-3" aria-label="Grafic lunar de serviciu">
+      <div className="flex flex-col gap-3 rounded-xl border bg-card p-3 sm:flex-row sm:items-center sm:justify-between sm:p-4">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#2878D0]/10 text-[#2878D0]">
+            <CalendarRange className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="text-sm font-bold capitalize">Grafic de serviciu · {monthLabel}</h2>
+            <p className="text-xs text-muted-foreground">Selectează angajații, ziua și tura pentru alocare rapidă.</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {canManageLabels && (
+            <Button variant="outline" size="sm" onClick={() => setLabelsOpen(true)}>
+              <Tags className="h-4 w-4" />
+              Etichete
+            </Button>
+          )}
+          {canExport && (
+            <Button variant="outline" size="sm" onClick={onExportPdf} disabled={exporting}>
+              <Printer className="h-4 w-4" />
+              {exporting ? "Se pregătește PDF-ul…" : "Exportă PDF"}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {canCreate && (
+        <div className="flex flex-col gap-3 rounded-xl border bg-card p-3 sm:flex-row sm:items-center sm:p-3.5">
+          <div className="flex min-w-0 items-center gap-2 text-xs">
+            <Users className="h-4 w-4 shrink-0 text-[#2878D0]" />
+            <span className="font-semibold">{selectedIds.length} selectați</span>
+            <span className="hidden text-muted-foreground sm:inline">· alocă aceeași tură tuturor</span>
+          </div>
+          <div className="flex flex-1 flex-wrap items-center gap-2 sm:justify-end">
+            <label className="relative">
+              <span className="sr-only">Ziua alocării</span>
+              <select
+                value={selectedDate}
+                onChange={(event) => setSelectedDate(event.target.value)}
+                className="h-9 min-w-[132px] appearance-none rounded-md border border-input bg-background py-1 pl-3 pr-8 text-xs"
+              >
+                {days.map((day) => {
+                  const iso = toISODateLocal(day);
+                  return <option key={iso} value={iso}>{DAY_NAMES_SHORT_RO[(day.getDay() + 6) % 7]} · {day.getDate()}</option>;
+                })}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            </label>
+            <label className="relative">
+              <span className="sr-only">Tipul turei</span>
+              <select
+                value={selectedShiftTypeId ?? ""}
+                onChange={(event) => setSelectedShiftTypeId(Number(event.target.value) || null)}
+                className="h-9 min-w-[180px] appearance-none rounded-md border border-input bg-background py-1 pl-3 pr-8 text-xs"
+              >
+                {availableShiftTypes.map((type) => (
+                  <option key={type.id} value={type.id}>{type.name}</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            </label>
+            <Button size="sm" variant="accent" onClick={assignToSelected} disabled={!selectedIds.length || !selectedType}>
+              <Check className="h-4 w-4" />
+              Alocă tura
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <div className="overflow-hidden rounded-xl border bg-card shadow-sm">
+        <div className="overflow-auto">
+          <table className="w-max min-w-full border-collapse text-[11px] leading-tight">
+            <colgroup>
+              <col style={{ width: 42 }} />
+              <col style={{ width: 205 }} />
+              <col style={{ width: 116 }} />
+              {days.map((day) => <col key={toISODateLocal(day)} style={{ width: DAY_COL_WIDTH }} />)}
+              <col style={{ width: 78 }} />
+              <col style={{ width: 84 }} />
+            </colgroup>
+            <thead className="sticky top-0 z-30">
+              <tr className="border-b bg-muted/90 text-muted-foreground">
+                <th className="sticky left-0 z-40 border-r bg-muted/95 px-2 py-2 text-center font-semibold">
+                  {canCreate && <input aria-label="Selectează tot personalul" type="checkbox" checked={allSelected} onChange={(event) => setSelectedPersonnel(event.target.checked ? new Set(personnel.map((person) => person.id)) : new Set<number>())} />}
+                  {!canCreate && "Nr."}
+                </th>
+                <th className="sticky left-[42px] z-40 border-r bg-muted/95 px-3 py-2 text-left font-semibold uppercase tracking-wide">Nume și prenume</th>
+                <th className="sticky left-[247px] z-40 border-r bg-muted/95 px-2 py-2 text-left font-semibold">Grad / funcție</th>
+                {days.map((day, index) => {
+                  const iso = dayIsos[index];
+                  const weekend = day.getDay() === 0 || day.getDay() === 6;
+                  return (
+                    <th key={iso} className={cn("border-r px-0.5 py-1.5 text-center", weekend ? "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300" : "bg-muted/90")}>
+                      <button type="button" onClick={() => setSelectedDate(iso)} className={cn("flex w-full flex-col items-center rounded px-0.5 py-0.5", selectedDate === iso && "bg-[#2878D0] text-white")} title="Alege această zi pentru alocarea rapidă">
+                        <span className="text-[9px] font-medium uppercase">{DAY_NAMES_SHORT_RO[(day.getDay() + 6) % 7]}</span>
+                        <span className="font-mono text-xs font-bold tabular-nums">{day.getDate()}</span>
+                      </button>
+                    </th>
+                  );
+                })}
+                <th className="border-r bg-slate-100 px-1 py-1 text-center font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">Normă<br />ore</th>
+                <th className="bg-amber-100 px-1 py-1 text-center font-semibold text-amber-900 dark:bg-amber-950 dark:text-amber-200">Ore<br />planificate</th>
+              </tr>
+            </thead>
+            <tbody>
+              {personnel.map((person, index) => {
+                const hours = personHours.get(person.id) || 0;
+                const norm = personNormHours.get(person.id) ?? weekdayNorm;
+                const selected = selectedPersonnel.has(person.id);
+                return (
+                  <tr key={person.id} className={cn("border-b last:border-b-0", selected ? "bg-[#2878D0]/[0.045]" : "hover:bg-muted/20")}>
+                    <td className="sticky left-0 z-20 border-r bg-card px-2 py-1 text-center font-mono text-muted-foreground">
+                      {canCreate ? <input aria-label={`Selectează ${person.full_name}`} type="checkbox" checked={selected} onChange={() => togglePerson(person.id)} /> : index + 1}
+                    </td>
+                    <td className="sticky left-[42px] z-20 border-r bg-card px-3 py-1.5">
+                      <div className="truncate font-semibold text-foreground" title={person.full_name}>{person.full_name}</div>
+                      <div className="truncate text-[9px] text-muted-foreground">{person.badge_number || person.team_name || "—"}</div>
+                    </td>
+                    <td className="sticky left-[247px] z-20 border-r bg-card px-2 py-1.5">
+                      <div className="truncate text-[10px] text-foreground" title={person.rank || person.position || ""}>{person.rank || person.position || "—"}</div>
+                    </td>
+                    {days.map((day, dayIndex) => {
+                      const iso = dayIsos[dayIndex];
+                      const cellShifts = shiftsByPersonDay.get(`${person.id}:${iso}`) || [];
+                      const firstShift = cellShifts[0];
+                      const cellAvailabilities = availabilityByPersonDay.get(`${person.id}:${iso}`) || [];
+                      const leave = cellAvailabilities.find((availability) =>
+                        ["vacation", "medical_leave", "parental_leave"].includes(availability.availability_type)
+                      );
+                      const leaveCode = leave
+                        ? ({ vacation: "CO", medical_leave: "CM", parental_leave: "CP" } as const)[leave.availability_type as "vacation" | "medical_leave" | "parental_leave"]
+                        : "";
+                      const leaveColor = leave?.availability_type === "medical_leave"
+                        ? "#DC4545"
+                        : leave?.availability_type === "parental_leave"
+                        ? "#7C3AED"
+                        : "#16A36A";
+                      const weekend = day.getDay() === 0 || day.getDay() === 6;
+                      return (
+                        <td key={iso} className={cn("border-r p-0.5 text-center", weekend && "bg-emerald-500/[0.035]")}>
+                          {firstShift ? (
+                            <button
+                              type="button"
+                              onClick={() => onEditShift(firstShift)}
+                              disabled={!canEdit}
+                              title={[
+                                ...cellShifts.map((shift) => `${shift.shift_type_name}: ${shift.start_time}–${shift.end_time}`),
+                                ...cellAvailabilities.map((availability) => `${t.availability[availability.availability_type]} · ${availability.status === "pending" ? "în așteptare" : "aprobat"}`),
+                              ].join("\n")}
+                              className="mx-auto flex h-7 min-w-[29px] items-center justify-center rounded px-1 font-mono text-[10px] font-bold disabled:cursor-default"
+                              style={colorWash(firstShift.shift_type_color)}
+                            >
+                              {shortShiftCode(firstShift.shift_type_code || "T")}{cellShifts.length > 1 ? `+${cellShifts.length - 1}` : ""}
+                              {leaveCode && <span className="ml-0.5 h-1.5 w-1.5 rounded-full" style={{ backgroundColor: leaveColor }} />}
+                            </button>
+                          ) : leaveCode ? (
+                            <button
+                              type="button"
+                              onClick={() => canCreate && assignOne(iso, person.id)}
+                              disabled={!canCreate}
+                              title={`${t.availability[leave!.availability_type]} · ${leave!.status === "pending" ? "în așteptare" : "aprobat"}${canCreate ? " · click pentru opțiuni" : ""}`}
+                              className={cn("mx-auto flex h-7 min-w-[29px] items-center justify-center rounded border px-1 font-mono text-[10px] font-bold", leave.status === "pending" && "border-dashed opacity-75")}
+                              style={colorWash(leaveColor)}
+                            >
+                              {leaveCode}
+                            </button>
+                          ) : canCreate ? (
+                            <button type="button" onClick={() => assignOne(iso, person.id)} title={`Alocă ${selectedType?.name || "tură"} pentru ${person.full_name}`} className="group mx-auto flex h-7 w-full min-w-[29px] items-center justify-center rounded text-muted-foreground/30 hover:bg-[#2878D0]/10 hover:text-[#2878D0]">
+                              <Plus className="h-3 w-3 opacity-30 sm:opacity-0 sm:group-hover:opacity-100" />
+                              <span className="sr-only">Alocă tură</span>
+                            </button>
+                          ) : <span className="text-muted-foreground/20">·</span>}
+                        </td>
+                      );
+                    })}
+                    <td className="border-r bg-slate-50 px-1 text-center font-mono font-semibold tabular-nums text-slate-700 dark:bg-slate-900 dark:text-slate-200">{norm}</td>
+                    <td className={cn("bg-amber-50 px-1 text-center font-mono font-bold tabular-nums text-amber-950 dark:bg-amber-950/40 dark:text-amber-100", hours > norm && "text-red-600 dark:text-red-300")}>{hours.toFixed(1)}</td>
+                  </tr>
+                );
+              })}
+              {activeShiftTypes.map((type) => (
+                <tr key={`summary-${type.id}`} className="border-b bg-muted/30 last:border-b-0">
+                  <th colSpan={3} className="sticky left-0 z-20 border-r bg-muted/90 px-3 py-1 text-left font-medium text-muted-foreground">Schimbul {type.name} <span className="font-mono font-bold">({shortShiftCode(type.code)})</span></th>
+                  {dayIsos.map((iso) => (
+                    <td key={iso} className="border-r px-0.5 py-1 text-center font-mono font-semibold tabular-nums">{shiftsByTypeDay.get(`${type.id}:${iso}`) || 0}</td>
+                  ))}
+                  <td className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>
+                  <td className="bg-amber-100 px-1 py-1 text-center text-muted-foreground dark:bg-amber-950">—</td>
+                </tr>
+              ))}
+              {([
+                { code: "CO", label: "Concediu de odihnă" },
+                { code: "CM", label: "Concediu medical" },
+                { code: "CP", label: "Concediu parental" },
+              ] as const).map((leaveType) => (
+                <tr key={`summary-${leaveType.code}`} className="border-b bg-emerald-500/[0.035] last:border-b-0">
+                  <th colSpan={3} className="sticky left-0 z-20 border-r bg-emerald-50 px-3 py-1 text-left font-medium text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
+                    {leaveType.label} <span className="font-mono font-bold">({leaveType.code})</span>
+                  </th>
+                  {dayIsos.map((iso) => (
+                    <td key={iso} className="border-r px-0.5 py-1 text-center font-mono font-semibold tabular-nums text-emerald-900 dark:text-emerald-200">
+                      {leaveCountsByCodeDay.get(`${leaveType.code}:${iso}`) || 0}
+                    </td>
+                  ))}
+                  <td className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>
+                  <td className="bg-amber-100 px-1 py-1 text-center text-muted-foreground dark:bg-amber-950">—</td>
+                </tr>
+              ))}
+              <tr className="border-t-2 border-[#2878D0]/40 bg-[#2878D0]/[0.06] font-bold">
+                <th colSpan={3} className="sticky left-0 z-20 border-r bg-[#2878D0]/10 px-3 py-1.5 text-left">Total lunar</th>
+                {dayIsos.map((iso) => (
+                  <td key={iso} className="border-r px-0.5 py-1.5 text-center font-mono tabular-nums">{shifts.filter((shift) => shift.shift_date === iso && shift.status !== "cancelled").length}</td>
+                ))}
+                <td className="border-r bg-slate-100 px-1 py-1.5 text-center font-mono tabular-nums dark:bg-slate-800">{totalNormHours}</td>
+                <td className="bg-amber-100 px-1 py-1.5 text-center font-mono tabular-nums dark:bg-amber-950">{totalPlannedHours.toFixed(1)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t bg-muted/20 px-3 py-2 text-[10px] text-muted-foreground">
+          <span>Normă: 8 ore × zile lucrătoare, minus zilele aprobate CO / CM / CP.</span>
+          <span>Orele planificate se calculează din durata turelor salvate.</span>
+          <span className="ml-auto">{personnel.length} angajați · {days.length} zile</span>
+        </div>
+      </div>
+
+      <ShiftLabelManagerModal
+        open={labelsOpen}
+        onOpenChange={setLabelsOpen}
+        shiftTypes={activeShiftTypes}
+        onCreated={onLabelCreated}
+      />
+
+      <Dialog open={Boolean(cellMenu)} onOpenChange={(open) => !open && setCellMenu(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Alege alocarea</DialogTitle>
+            <DialogDescription>
+              {cellMenuPerson && `${cellMenuPerson.full_name} · ${formatDateRO(cellMenu?.dateIso)}`}
+            </DialogDescription>
+          </DialogHeader>
+
+          {cellMenuAvailability.length > 0 && (
+            <div className="space-y-2 rounded-lg border border-amber-300/60 bg-amber-50 p-3 dark:border-amber-700/40 dark:bg-amber-950/30">
+              <div className="flex items-center gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200">
+                <AlertCircle className="h-4 w-4" />
+                Concediu / disponibilitate înregistrată
+              </div>
+              {cellMenuAvailability.map((availability) => (
+                <div key={availability.id} className="flex items-center justify-between gap-2 text-xs">
+                  <span>{t.availability[availability.availability_type]}</span>
+                  <span className="text-muted-foreground">
+                    {availability.status === "pending" ? "În așteptare" : "Aprobat"}
+                    {` · ${formatDateRO(availability.start_date)} – ${formatDateRO(availability.end_date)}`}
+                  </span>
+                </div>
+              ))}
+              <p className="text-[11px] text-muted-foreground">Alocarea unei ture în această zi poate declanșa avertismentele de planificare.</p>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <div className="text-xs font-semibold text-muted-foreground">Tipuri de tură</div>
+            {activeShiftTypes.length === 0 ? (
+              <p className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">Nu există tipuri de tură cu interval configurat.</p>
+            ) : activeShiftTypes.map((type) => (
+              <button
+                key={type.id}
+                type="button"
+                onClick={() => {
+                  if (!cellMenu) return;
+                  if (type.default_start_time && type.default_end_time) {
+                    onAssign(cellMenu.dateIso, [cellMenu.personnelId], type.id);
+                  } else {
+                    onOpenShiftEditor(cellMenu.dateIso, cellMenu.personnelId, type.id);
+                  }
+                  setCellMenu(null);
+                }}
+                className="flex w-full items-center gap-3 rounded-lg border bg-card p-3 text-left transition-colors hover:border-[#2878D0] hover:bg-[#2878D0]/[0.04]"
+              >
+                <span className="flex h-9 min-w-11 items-center justify-center rounded-md px-2 font-mono text-xs font-bold" style={colorWash(type.color)}>{shortShiftCode(type.code)}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold">{type.name}</span>
+                  <span className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground">
+                    <Clock3 className="h-3 w-3" />
+                    {type.default_start_time && type.default_end_time
+                      ? `${type.default_start_time}–${type.default_end_time}${type.crosses_midnight ? " (+1 zi)" : ""}`
+                      : "Alege intervalul după selectare"}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCellMenu(null)}>Închide</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}

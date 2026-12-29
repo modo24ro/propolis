@@ -94,7 +94,7 @@ def create_shift_type():
     data = request.get_json(silent=True) or {}
     name = (data.get("name") or "").strip()
     code = (data.get("code") or "").strip().upper()
-    if len(name) < 2 or len(code) < 2:
+    if len(name) < 2 or len(code) < 1:
         return jsonify({"error": "Denumirea și codul tipului de tură sunt obligatorii."}), 400
     if ShiftType.query.filter((ShiftType.name == name) | (ShiftType.code == code)).first():
         return jsonify({"error": "Există deja un tip de tură cu această denumire sau cod."}), 409

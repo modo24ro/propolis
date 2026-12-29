@@ -41,6 +41,7 @@ import { DailyTimelineView } from "@/components/schedule/DailyTimelineView";
 import { MonthlyOverviewView } from "@/components/schedule/MonthlyOverviewView";
 import { PersonnelMatrixView } from "@/components/schedule/PersonnelMatrixView";
 import { TeamMatrixView } from "@/components/schedule/TeamMatrixView";
+import { MonthlyRosterView } from "@/components/schedule/MonthlyRosterView";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input, SelectNative } from "@/components/ui/input";
@@ -54,12 +55,18 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-type CalendarViewMode = "daily" | "weekly" | "monthly" | "personnel" | "teams";
+type CalendarViewMode = "daily" | "weekly" | "monthly" | "personnel" | "teams" | "roster";
 
 interface PendingOverrideAction {
   title: string;
   validation: ShiftValidationResult;
   execute: (reason: string) => Promise<void>;
+}
+
+interface PendingRosterAssignment {
+  date: string;
+  personnelIds: number[];
+  shiftTypeId: number;
 }
 
 export function SchedulePage() {
@@ -68,11 +75,10 @@ export function SchedulePage() {
   const qc = useQueryClient();
   const { searchParams, updateUrlParams } = useUrlParams();
   const rawViewMode = searchParams.get("view");
-  const viewMode: CalendarViewMode = ["daily", "weekly", "monthly", "personnel", "teams"].includes(rawViewMode || "")
+  const viewMode: CalendarViewMode = ["daily", "weekly", "monthly", "personnel", "teams", "roster"].includes(rawViewMode || "")
     ? (rawViewMode as CalendarViewMode)
-    : "weekly";
-  const setViewMode = (value: CalendarViewMode) =>
-    updateUrlParams({ view: value === "weekly" ? null : value });
+    : "roster";
+  const setViewMode = (value: CalendarViewMode) => updateUrlParams({ view: value });
   const todayIso = toISODateLocal(new Date());
   const rawAnchorDate = searchParams.get("date") || todayIso;
   const parsedAnchorDate = /^\d{4}-\d{2}-\d{2}$/.test(rawAnchorDate)
@@ -117,6 +123,8 @@ export function SchedulePage() {
   const [pendingOverride, setPendingOverride] = useState<PendingOverrideAction | null>(null);
   const [overrideReason, setOverrideReason] = useState("");
   const [overrideBusy, setOverrideBusy] = useState(false);
+  const [pendingRosterAssignment, setPendingRosterAssignment] = useState<PendingRosterAssignment | null>(null);
+  const [rosterExporting, setRosterExporting] = useState(false);
 
   // Compute active date range based on viewMode and anchorDate
   const { rangeStart, rangeEnd, weekDays } = useMemo(() => {
@@ -126,7 +134,7 @@ export function SchedulePage() {
       const iso = toISODateLocal(anchorDate);
       return { rangeStart: iso, rangeEnd: iso, weekDays: days };
     }
-    if (viewMode === "monthly") {
+    if (viewMode === "monthly" || viewMode === "roster") {
       const first = new Date(anchorDate.getFullYear(), anchorDate.getMonth(), 1);
       const last = new Date(anchorDate.getFullYear(), anchorDate.getMonth() + 1, 0);
       return { rangeStart: toISODateLocal(first), rangeEnd: toISODateLocal(last), weekDays: days };
@@ -143,7 +151,7 @@ export function SchedulePage() {
     end_date: rangeEnd,
     ...(teamFilter ? { team_id: teamFilter } : {}),
     ...(deptFilter ? { department_id: deptFilter } : {}),
-    ...(shiftTypeFilter ? { shift_type_id: shiftTypeFilter } : {}),
+    ...(shiftTypeFilter && viewMode !== "roster" ? { shift_type_id: shiftTypeFilter } : {}),
   }).toString();
 
   const { data: shiftsData } = useQuery({
@@ -158,10 +166,18 @@ export function SchedulePage() {
 
   const { data: personnelData } = useQuery({
     queryKey: ["personnel-schedule", teamFilter, deptFilter],
-    queryFn: () =>
-      api.get<{ items: Personnel[] }>(
-        `/api/v1/personnel?per_page=200${teamFilter ? `&team_id=${teamFilter}` : ""}${deptFilter ? `&department_id=${deptFilter}` : ""}`
-      ),
+    queryFn: async () => {
+      const filters = `${teamFilter ? `&team_id=${teamFilter}` : ""}${deptFilter ? `&department_id=${deptFilter}` : ""}`;
+      const firstPage = await api.get<{ items: Personnel[]; pages?: number; total?: number }>(`/api/v1/personnel?per_page=200&page=1${filters}`);
+      const pageCount = firstPage.pages || 1;
+      if (pageCount <= 1) return firstPage;
+      const remainingPages = await Promise.all(
+        Array.from({ length: pageCount - 1 }, (_, index) =>
+          api.get<{ items: Personnel[] }>(`/api/v1/personnel?per_page=200&page=${index + 2}${filters}`)
+        )
+      );
+      return { ...firstPage, items: [...firstPage.items, ...remainingPages.flatMap((page) => page.items)] };
+    },
   });
 
   const { data: teamsData } = useQuery({
@@ -214,10 +230,111 @@ export function SchedulePage() {
   const canCreate = hasPermission("schedules.create");
   const canEdit = hasPermission("schedules.edit");
   const canPublish = hasPermission("schedules.publish");
+  const canExportReports = hasPermission("reports.view") || hasPermission("schedules.view");
+  const canManageShiftTypes = hasPermission("settings.manage");
 
   const invalidateSchedule = () => {
     void qc.invalidateQueries({ queryKey: ["shifts"] });
     void qc.invalidateQueries({ queryKey: ["dashboard-overview"] });
+  };
+
+  const exportMonthlyRosterPdf = async () => {
+    if (!canExportReports) return;
+    setRosterExporting(true);
+    try {
+      const params = new URLSearchParams({ start_date: rangeStart, end_date: rangeEnd });
+      if (deptFilter) params.set("department_id", deptFilter);
+      if (teamFilter) params.set("team_id", teamFilter);
+      const blob = await api.download(`/api/v1/reports/monthly-roster-pdf?${params.toString()}`);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `grafic_lunar_${rangeStart.slice(0, 7).replace("-", "")}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast.success("Graficul lunar a fost exportat în PDF.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Exportul PDF a eșuat.");
+    } finally {
+      setRosterExporting(false);
+    }
+  };
+
+  const createRosterAssignments = async (
+    dateIso: string,
+    personnelIds: number[],
+    shiftTypeId: number,
+    allowSingleOfficer = false
+  ) => {
+    const assignedToType = new Set(
+      shifts
+        .filter((shift) => shift.shift_date === dateIso && shift.shift_type_id === shiftTypeId && shift.status !== "cancelled" && shift.personnel_id !== null)
+        .map((shift) => shift.personnel_id as number)
+    );
+    const pendingIds = personnelIds.filter((personId) => !assignedToType.has(personId));
+    if (pendingIds.length === 0) {
+      toast.info("Angajații selectați au deja această tură în ziua aleasă.");
+      return;
+    }
+    const finalCount = assignedToType.size + pendingIds.length;
+    if (finalCount === 1 && !allowSingleOfficer) {
+      setPendingRosterAssignment({ date: dateIso, personnelIds: pendingIds, shiftTypeId });
+      return;
+    }
+
+    const shiftType = shiftTypes.find((item) => item.id === shiftTypeId);
+    if (!shiftType) {
+      toast.error("Tipul de tură selectat nu mai este disponibil.");
+      return;
+    }
+
+    const createFromIndex = async (index: number): Promise<void> => {
+      for (let cursor = index; cursor < pendingIds.length; cursor += 1) {
+        const person = personnel.find((item) => item.id === pendingIds[cursor]);
+        if (!person) continue;
+        const payload = {
+          personnel_id: person.id,
+          team_id: person.team_id,
+          department_id: person.department_id,
+          shift_type_id: shiftType.id,
+          shift_date: dateIso,
+          start_time: shiftType.default_start_time || "08:00",
+          end_time: shiftType.default_end_time || "16:00",
+          status: canPublish ? "published" : "draft",
+        };
+        try {
+          await api.post("/api/v1/shifts", payload);
+        } catch (err) {
+          if (err instanceof ApiError && err.code === "REQUIRES_OVERRIDE" && err.data?.validation) {
+            setOverrideReason("");
+            setPendingOverride({
+              title: `Confirmare avertismente pentru ${person.full_name}`,
+              validation: err.data.validation as ShiftValidationResult,
+              execute: async (reason: string) => {
+                await api.post("/api/v1/shifts", {
+                  ...payload,
+                  override_warnings: true,
+                  override_reason: reason,
+                });
+                await createFromIndex(cursor + 1);
+              },
+            });
+            return;
+          }
+          throw err;
+        }
+      }
+      invalidateSchedule();
+      toast.success(`${pendingIds.length} ${pendingIds.length === 1 ? "tură alocată" : "ture alocate"}.`);
+    };
+
+    try {
+      await createFromIndex(0);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Alocarea turelor a eșuat.");
+    }
   };
 
   const navigateStep = (direction: -1 | 0 | 1) => {
@@ -226,7 +343,7 @@ export function SchedulePage() {
         ? new Date()
         : viewMode === "daily"
         ? addDays(anchorDate, direction)
-        : viewMode === "monthly"
+        : viewMode === "monthly" || viewMode === "roster"
         ? new Date(anchorDate.getFullYear(), anchorDate.getMonth() + direction, 1)
         : addDays(anchorDate, direction * 7);
     setAnchorDate(next);
@@ -291,7 +408,7 @@ export function SchedulePage() {
         subtitle={`${formatDateRO(rangeStart)} – ${formatDateRO(rangeEnd)}`}
         actions={
           <>
-            {canCreate && (
+            {canCreate && viewMode !== "roster" && (
               <>
                 <Button
                   variant="accent"
@@ -343,7 +460,7 @@ export function SchedulePage() {
       />
 
       {/* Operational Health & Conflict Summary Ribbon */}
-      {analysis && (
+      {analysis && viewMode !== "roster" && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3.5 py-2.5 text-xs">
           <button
             type="button"
@@ -383,7 +500,7 @@ export function SchedulePage() {
             >
               {conflictsOpen ? "Ascunde detalii alerte" : "Detalii validare"}
             </Button>
-            {canCreate && (
+            {canCreate && viewMode !== "roster" && (
               <Button
                 variant={quickAssignOpen ? "accent" : "outline"}
                 size="sm"
@@ -403,7 +520,7 @@ export function SchedulePage() {
       )}
 
       {/* Expandable Validation & Alerts Inspector */}
-      {conflictsOpen && analysis && (
+      {conflictsOpen && analysis && viewMode !== "roster" && (
         <Card className="border-[#E9A23B]/40">
           <CardContent className="p-4 grid gap-4 md:grid-cols-3 text-xs">
             <div className="space-y-2">
@@ -496,6 +613,7 @@ export function SchedulePage() {
             <div className="flex flex-wrap gap-1 rounded-lg bg-muted/60 p-1">
               {(
                 [
+                  { id: "roster", label: "Grafic lunar" },
                   { id: "weekly", label: `${t.schedule.viewWeekly} (Pe Ture)` },
                   { id: "daily", label: `${t.schedule.viewDaily} (Cronologie 24h)` },
                   { id: "monthly", label: t.schedule.viewMonthly },
@@ -569,21 +687,23 @@ export function SchedulePage() {
                   </option>
                 ))}
               </SelectNative>
-              <SelectNative
-                className="h-8 text-xs"
-                value={shiftTypeFilter}
-                onChange={(e) => setShiftTypeFilter(e.target.value)}
-              >
-                <option value="">Toate tipurile de ture</option>
-                {shiftTypes.map((st) => (
-                  <option key={st.id} value={st.id}>
-                    {st.name}
-                  </option>
-                ))}
-              </SelectNative>
+              {viewMode !== "roster" && (
+                <SelectNative
+                  className="h-8 text-xs"
+                  value={shiftTypeFilter}
+                  onChange={(e) => setShiftTypeFilter(e.target.value)}
+                >
+                  <option value="">Toate tipurile de ture</option>
+                  {shiftTypes.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.name}
+                    </option>
+                  ))}
+                </SelectNative>
+              )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 text-[11px]">
+            {viewMode !== "roster" && <div className="flex flex-wrap items-center gap-3 text-[11px]">
               {shiftTypes.map((st) => (
                 <button
                   key={st.id}
@@ -602,7 +722,7 @@ export function SchedulePage() {
                   {st.name}
                 </button>
               ))}
-            </div>
+            </div>}
           </div>
         </CardContent>
       </Card>
@@ -730,6 +850,44 @@ export function SchedulePage() {
             />
           )}
 
+          {viewMode === "roster" && (
+            <MonthlyRosterView
+              anchorDate={anchorDate}
+              personnel={activePersonnel}
+              shifts={shifts}
+              availabilities={availabilities}
+              shiftTypes={shiftTypes}
+              canCreate={canCreate}
+              canEdit={canEdit}
+              canExport={canExportReports}
+              canManageLabels={canManageShiftTypes}
+              exporting={rosterExporting}
+              onExportPdf={() => void exportMonthlyRosterPdf()}
+              onLabelCreated={() => {
+                void qc.invalidateQueries({ queryKey: ["shift-types"] });
+                void qc.invalidateQueries({ queryKey: ["system-settings"] });
+              }}
+              onAssign={(dateIso, personIds, shiftTypeId) => {
+                void createRosterAssignments(dateIso, personIds, shiftTypeId);
+              }}
+              onOpenShiftEditor={(dateIso, personnelId, shiftTypeId) => {
+                const person = personnel.find((item) => item.id === personnelId);
+                setEditingShift(null);
+                setModalInit({
+                  shift_date: dateIso,
+                  personnel_id: personnelId,
+                  team_id: person?.team_id ?? null,
+                  shift_type_id: shiftTypeId,
+                });
+                setShiftModalOpen(true);
+              }}
+              onEditShift={(shiftObj) => {
+                setEditingShift(shiftObj);
+                setShiftModalOpen(true);
+              }}
+            />
+          )}
+
           {viewMode === "personnel" && (
             <PersonnelMatrixView
               weekDays={weekDays}
@@ -804,7 +962,7 @@ export function SchedulePage() {
         </div>
 
         {/* Quick-Assign Personnel Panel (Drag & Drop or Click) */}
-        {quickAssignOpen && (
+        {quickAssignOpen && viewMode !== "roster" && (
           <Card className="w-full xl:w-[290px] shrink-0">
             <CardContent className="p-3.5 space-y-3">
               <div>
@@ -942,6 +1100,34 @@ export function SchedulePage() {
                 {overrideBusy ? "Se aplică..." : "Confirmă suprascrierea"}
               </Button>
             )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(pendingRosterAssignment)} onOpenChange={(open) => !open && setPendingRosterAssignment(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-[#B45309] dark:text-[#FBBF24]">
+              <AlertTriangle className="h-5 w-5" />
+              Acoperire cu un singur polițist
+            </DialogTitle>
+            <DialogDescription>
+              Pentru {formatDateRO(pendingRosterAssignment?.date)}, tura selectată ar avea un singur polițist. Recomandarea este de cel puțin 2. Confirmi alocarea așa?
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPendingRosterAssignment(null)}>Înapoi</Button>
+            <Button
+              variant="accent"
+              onClick={() => {
+                if (!pendingRosterAssignment) return;
+                const pending = pendingRosterAssignment;
+                setPendingRosterAssignment(null);
+                void createRosterAssignments(pending.date, pending.personnelIds, pending.shiftTypeId, true);
+              }}
+            >
+              Confirmă alocarea
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

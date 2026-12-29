@@ -11,6 +11,7 @@ from app.services.reports import (
     export_report_excel,
     export_report_pdf,
     export_personnel_schedule_pdf as build_personnel_schedule_pdf,
+    export_monthly_roster_pdf as build_monthly_roster_pdf,
     generate_report_data,
 )
 from app.services.settings_helper import get_setting
@@ -134,6 +135,43 @@ def export_personnel_schedule():
     db.session.commit()
 
     filename = f"program_ture_personal_{start_d.strftime('%Y%m%d')}_{end_d.strftime('%Y%m%d')}.pdf"
+    return Response(
+        content,
+        mimetype="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@reports_bp.get("/monthly-roster-pdf")
+@require_permission("reports.view", "schedules.view", any_of=True)
+def export_monthly_roster():
+    tz = ZoneInfo(get_setting("timezone", "Europe/Bucharest"))
+    today = datetime.now(tz).date()
+    try:
+        start_d = date.fromisoformat(request.args.get("start_date", today.replace(day=1).isoformat())[:10])
+        end_d = date.fromisoformat(request.args.get("end_date", today.isoformat())[:10])
+        department_id = request.args.get("department_id", type=int)
+        team_id = request.args.get("team_id", type=int)
+        content = build_monthly_roster_pdf(start_d, end_d, department_id, team_id)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    log_audit(
+        action_type="report.export_monthly_roster_pdf",
+        entity_type="report",
+        entity_label=f"Grafic lunar de serviciu ({start_d.isoformat()} – {end_d.isoformat()})",
+        new_value={
+            "format": "pdf",
+            "report_type": "monthly_roster",
+            "start_date": start_d.isoformat(),
+            "end_date": end_d.isoformat(),
+            "department_id": department_id,
+            "team_id": team_id,
+        },
+    )
+    db.session.commit()
+
+    filename = f"grafic_lunar_{start_d.strftime('%Y%m')}.pdf"
     return Response(
         content,
         mimetype="application/pdf",

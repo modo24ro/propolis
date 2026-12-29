@@ -8,7 +8,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.pagesizes import A3, A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
@@ -16,7 +16,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from xml.sax.saxutils import escape
 
-from app.models.organization import Department, Personnel, Team
+from app.models.organization import Department, Personnel, PersonnelAvailability, Team
 from app.models.scheduling import Shift, ShiftType
 from app.services.scheduling import analyze_schedule_range
 from app.services.settings_helper import get_setting
@@ -789,4 +789,285 @@ def export_personnel_schedule_pdf(
         canvas.restoreState()
 
     doc.build(story, onFirstPage=_draw_footer, onLaterPages=_draw_footer)
+    return out.getvalue()
+
+
+def export_monthly_roster_pdf(
+    start_date: date,
+    end_date: date,
+    department_id: int | None = None,
+    team_id: int | None = None,
+) -> bytes:
+    """Export a compact, landscape monthly roster with daily shift counts."""
+    if end_date < start_date:
+        raise ValueError("Data de sfârșit trebuie să fie după data de început.")
+    if start_date.year != end_date.year or start_date.month != end_date.month:
+        raise ValueError("Graficul lunar trebuie să acopere o singură lună.")
+
+    people_query = Personnel.query.filter(Personnel.employment_status != "inactive")
+    if department_id:
+        people_query = people_query.filter(Personnel.department_id == department_id)
+    if team_id:
+        people_query = people_query.filter(Personnel.team_id == team_id)
+    people = people_query.order_by(Personnel.last_name.asc(), Personnel.first_name.asc()).all()
+    if not people:
+        raise ValueError("Nu există angajați activi pentru filtrele selectate.")
+
+    shift_types = ShiftType.query.filter_by(is_active=True).order_by(ShiftType.sort_order.asc(), ShiftType.name.asc()).all()
+    person_ids = [person.id for person in people]
+    shifts_query = Shift.query.filter(
+        Shift.shift_date >= start_date,
+        Shift.shift_date <= end_date,
+        Shift.status != "cancelled",
+    )
+    if department_id:
+        shifts_query = shifts_query.filter(Shift.department_id == department_id)
+    if team_id:
+        shifts_query = shifts_query.filter(Shift.team_id == team_id)
+    shifts = shifts_query.order_by(Shift.shift_date.asc(), Shift.start_datetime.asc()).all()
+    allowed_person_ids = set(person_ids)
+    shifts_by_person_day: dict[tuple[int, date], list[Shift]] = {}
+    counts_by_type_day: dict[tuple[int, date], int] = {}
+    planned_minutes_by_person: dict[int, int] = {person_id: 0 for person_id in person_ids}
+    daily_total: dict[date, int] = {}
+    for shift in shifts:
+        if shift.shift_date < start_date or shift.shift_date > end_date:
+            continue
+        daily_total[shift.shift_date] = daily_total.get(shift.shift_date, 0) + 1
+        counts_by_type_day[(shift.shift_type_id, shift.shift_date)] = counts_by_type_day.get(
+            (shift.shift_type_id, shift.shift_date), 0
+        ) + 1
+        if shift.personnel_id in allowed_person_ids:
+            key = (shift.personnel_id, shift.shift_date)
+            shifts_by_person_day.setdefault(key, []).append(shift)
+            planned_minutes_by_person[shift.personnel_id] += shift.duration_minutes
+
+    dates: list[date] = []
+    cur = start_date
+    while cur <= end_date:
+        dates.append(cur)
+        cur += timedelta(days=1)
+    business_days = sum(1 for day in dates if day.weekday() < 5)
+    norm_hours = business_days * 8
+    leave_rows = PersonnelAvailability.query.filter(
+        PersonnelAvailability.personnel_id.in_(person_ids),
+        PersonnelAvailability.status.in_(("approved", "pending")),
+        PersonnelAvailability.availability_type.in_(("vacation", "medical_leave", "parental_leave")),
+        PersonnelAvailability.start_date <= end_date,
+        PersonnelAvailability.end_date >= start_date,
+    ).all()
+    leave_weekdays_by_person: dict[int, set[date]] = {}
+    leave_codes_by_person_day: dict[tuple[int, date], set[str]] = {}
+    leave_people_by_code_day: dict[tuple[str, date], set[int]] = {}
+    code_by_leave_type = {"vacation": "CO", "medical_leave": "CM", "parental_leave": "CP"}
+    for availability in leave_rows:
+        for day in dates:
+            if not (availability.start_date <= day <= availability.end_date):
+                continue
+            leave_code = code_by_leave_type[availability.availability_type]
+            leave_codes_by_person_day.setdefault((availability.personnel_id, day), set()).add(leave_code)
+            leave_people_by_code_day.setdefault((leave_code, day), set()).add(availability.personnel_id)
+            if availability.status == "approved" and day.weekday() < 5:
+                leave_weekdays_by_person.setdefault(availability.personnel_id, set()).add(day)
+    norm_hours_by_person = {
+        person_id: max(0, norm_hours - len(leave_weekdays_by_person.get(person_id, set())) * 8)
+        for person_id in person_ids
+    }
+
+    reg_font, bold_font = _register_unicode_fonts()
+    dept_name = get_setting("department_name", "ProPolIS")
+    month_names_ro = (
+        "ianuarie", "februarie", "martie", "aprilie", "mai", "iunie",
+        "iulie", "august", "septembrie", "octombrie", "noiembrie", "decembrie",
+    )
+    month_label = f"{month_names_ro[start_date.month - 1]} {start_date.year}"
+    page_size = landscape(A3)
+    margin = 6 * mm
+    out = io.BytesIO()
+    doc = SimpleDocTemplate(
+        out,
+        pagesize=page_size,
+        leftMargin=margin,
+        rightMargin=margin,
+        topMargin=8 * mm,
+        bottomMargin=10 * mm,
+        title=f"Grafic lunar de serviciu — {month_label}",
+        author=dept_name,
+    )
+
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "MonthlyRosterTitle",
+        parent=styles["Heading1"],
+        fontName=bold_font,
+        fontSize=11,
+        leading=13,
+        alignment=1,
+        textColor=colors.HexColor("#101C2C"),
+        spaceAfter=1 * mm,
+    )
+    subtitle_style = ParagraphStyle(
+        "MonthlyRosterSubtitle",
+        parent=styles["Normal"],
+        fontName=reg_font,
+        fontSize=7,
+        leading=9,
+        alignment=1,
+        textColor=colors.HexColor("#475569"),
+        spaceAfter=2 * mm,
+    )
+    header_style = ParagraphStyle(
+        "MonthlyRosterHeader",
+        parent=styles["Normal"],
+        fontName=bold_font,
+        fontSize=5.5,
+        leading=6.4,
+        alignment=1,
+        textColor=colors.white,
+    )
+    cell_style = ParagraphStyle(
+        "MonthlyRosterCell",
+        parent=styles["Normal"],
+        fontName=reg_font,
+        fontSize=5.5,
+        leading=6.4,
+        textColor=colors.HexColor("#101C2C"),
+    )
+    name_style = ParagraphStyle(
+        "MonthlyRosterName",
+        parent=cell_style,
+        fontName=bold_font,
+        fontSize=5.8,
+    )
+    day_style = ParagraphStyle(
+        "MonthlyRosterDay",
+        parent=styles["Normal"],
+        fontName=bold_font,
+        fontSize=5.2,
+        leading=6,
+        alignment=1,
+        textColor=colors.HexColor("#101C2C"),
+    )
+    total_style = ParagraphStyle(
+        "MonthlyRosterTotal",
+        parent=styles["Normal"],
+        fontName=bold_font,
+        fontSize=5.6,
+        leading=6.4,
+        alignment=1,
+        textColor=colors.HexColor("#101C2C"),
+    )
+
+    day_names = ("Lu", "Ma", "Mi", "Jo", "Vi", "Sâ", "Du")
+    table_data: list[list[object]] = [[
+        Paragraph("Nr.", header_style),
+        Paragraph("Nume și prenume", header_style),
+        Paragraph("Grad", header_style),
+        *[Paragraph(f"{day_names[day.weekday()]}<br/>{day.day}", header_style) for day in dates],
+        Paragraph("Normă<br/>ore", header_style),
+        Paragraph("Ore<br/>planificate", header_style),
+    ]]
+
+    for index, person in enumerate(people, start=1):
+        row: list[object] = [
+            Paragraph(str(index), day_style),
+            Paragraph(escape(person.full_name or "—"), name_style),
+            Paragraph(escape(person.rank or "—"), cell_style),
+        ]
+        for day in dates:
+            cell_shifts = shifts_by_person_day.get((person.id, day), [])
+            cell_codes = []
+            if cell_shifts:
+                for shift in cell_shifts:
+                    shift_type = shift.shift_type
+                    code = (shift_type.code if shift_type else "TURĂ").upper()
+                    known = {"MORNING": "M", "AFTERNOON": "A", "NIGHT": "N", "STANDARD": "STD", "SPECIAL": "SP", "CUSTOM": "C"}
+                    cell_codes.append(known.get(code, code[:4]))
+            cell_codes.extend(sorted(leave_codes_by_person_day.get((person.id, day), set())))
+            if not cell_codes:
+                row.append(Paragraph("", day_style))
+                continue
+            row.append(Paragraph("<br/>".join(escape(code) for code in cell_codes), day_style))
+        row.extend([
+            Paragraph(str(norm_hours_by_person[person.id]), total_style),
+            Paragraph(f"{planned_minutes_by_person[person.id] / 60:.1f}", total_style),
+        ])
+        table_data.append(row)
+
+    for shift_type in shift_types:
+        row = [
+            Paragraph("", day_style),
+            Paragraph(f"Schimbul {escape(shift_type.name)} ({escape(shift_type.code)})", cell_style),
+            Paragraph("", cell_style),
+        ]
+        for day in dates:
+            count = counts_by_type_day.get((shift_type.id, day), 0)
+            row.append(Paragraph(str(count) if count else "", day_style))
+        row.extend([Paragraph("", day_style), Paragraph("", day_style)])
+        table_data.append(row)
+
+    for leave_code, leave_name in (("CO", "Concediu de odihnă"), ("CM", "Concediu medical"), ("CP", "Concediu parental")):
+        row = [
+            Paragraph("", day_style),
+            Paragraph(f"{escape(leave_name)} ({leave_code})", cell_style),
+            Paragraph("", cell_style),
+        ]
+        for day in dates:
+            people_on_leave = leave_people_by_code_day.get((leave_code, day), set())
+            row.append(Paragraph(str(len(people_on_leave)) if people_on_leave else "0", day_style))
+        row.extend([Paragraph("", day_style), Paragraph("", day_style)])
+        table_data.append(row)
+
+    table_data.append([
+        Paragraph("", day_style),
+        Paragraph("Total lunar", total_style),
+        Paragraph("", day_style),
+        *[Paragraph(str(daily_total.get(day, 0)), total_style) for day in dates],
+        Paragraph(str(sum(norm_hours_by_person.values())), total_style),
+        Paragraph(f"{sum(planned_minutes_by_person.values()) / 60:.1f}", total_style),
+    ])
+
+    avail_width = page_size[0] - 2 * margin
+    fixed_widths = [8 * mm, 60 * mm, 19 * mm]
+    trailing_widths = [18 * mm, 22 * mm]
+    day_width = (avail_width - sum(fixed_widths) - sum(trailing_widths)) / max(1, len(dates))
+    col_widths = fixed_widths + [day_width] * len(dates) + trailing_widths
+    table = Table(table_data, colWidths=col_widths, repeatRows=1, hAlign="LEFT")
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#24364B")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("BACKGROUND", (0, 1), (-1, len(people)), colors.white),
+        ("BACKGROUND", (0, len(people) + 1), (-1, -2), colors.HexColor("#F1F4F7")),
+        ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#DCEBFA")),
+        ("BACKGROUND", (-2, 1), (-2, -1), colors.HexColor("#EEF2F6")),
+        ("BACKGROUND", (-1, 1), (-1, -1), colors.HexColor("#FFF3D6")),
+        ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#AAB5C1")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("ALIGN", (0, 0), (0, -1), "CENTER"),
+        ("ALIGN", (3, 0), (-1, -1), "CENTER"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 1.2),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 1.2),
+        ("TOPPADDING", (0, 0), (-1, -1), 1.6),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 1.6),
+    ]))
+
+    weekday_label = f"Normă: 8 ore × {business_days} zile lucrătoare, minus zilele aprobate CO / CM / CP"
+    legend = " · ".join(f"{st.code}: {st.name}" for st in shift_types)
+    story = [
+        Paragraph("GRAFICUL LUNAR DE SERVICIU", title_style),
+        Paragraph(f"{escape(dept_name)} · {escape(month_label)}", subtitle_style),
+        table,
+        Spacer(1, 2 * mm),
+        Paragraph(escape(weekday_label + " · Orele planificate sunt calculate din durata turelor salvate."), subtitle_style),
+        Paragraph(escape(legend), ParagraphStyle("MonthlyRosterLegend", parent=subtitle_style, fontSize=5.8, leading=7, spaceAfter=0)),
+    ]
+
+    def draw_footer(canvas, doc_obj):
+        canvas.saveState()
+        canvas.setFont(reg_font, 5.8)
+        canvas.setFillColor(colors.HexColor("#64748B"))
+        canvas.drawRightString(page_size[0] - margin, 4 * mm, f"Generat în ProPolIS · Pagina {doc_obj.page}")
+        canvas.restoreState()
+
+    doc.build(story, onFirstPage=draw_footer, onLaterPages=draw_footer)
     return out.getvalue()

@@ -91,12 +91,30 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   return parsed as T;
 }
 
+async function downloadRequest(path: string, skipRefresh = false): Promise<Blob> {
+  const response = await fetch(path, { credentials: "include" });
+  if (response.status === 401 && !skipRefresh) {
+    const refreshed = await attemptTokenRefresh();
+    if (refreshed) return downloadRequest(path, true);
+  }
+  if (!response.ok) {
+    const contentType = response.headers.get("content-type") || "";
+    const parsed = contentType.includes("application/json")
+      ? (await response.json()) as Record<string, unknown>
+      : {};
+    const message = typeof parsed.error === "string" ? parsed.error : `Eroare server (${response.status})`;
+    throw new ApiError(message, response.status, parsed);
+  }
+  return response.blob();
+}
+
 export const api = {
   get: <T>(path: string) => apiRequest<T>(path, { method: "GET" }),
   post: <T>(path: string, body?: unknown) => apiRequest<T>(path, { method: "POST", body }),
   put: <T>(path: string, body?: unknown) => apiRequest<T>(path, { method: "PUT", body }),
   patch: <T>(path: string, body?: unknown) => apiRequest<T>(path, { method: "PATCH", body }),
   delete: <T>(path: string) => apiRequest<T>(path, { method: "DELETE" }),
+  download: (path: string) => downloadRequest(path),
   upload: <T>(path: string, formData: FormData) =>
     apiRequest<T>(path, { method: "POST", body: formData, isFormData: true }),
 };

@@ -261,6 +261,7 @@ export function AvailabilityPage() {
       setModalOpen(false);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["availability"] }),
+        qc.invalidateQueries({ queryKey: ["availability-schedule"] }),
         qc.invalidateQueries({ queryKey: ["dashboard-overview"] }),
         qc.invalidateQueries({ queryKey: ["personnel"] }),
       ]);
@@ -280,6 +281,7 @@ export function AvailabilityPage() {
       setModalOpen(false);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["availability"] }),
+        qc.invalidateQueries({ queryKey: ["availability-schedule"] }),
         qc.invalidateQueries({ queryKey: ["dashboard-overview"] }),
         qc.invalidateQueries({ queryKey: ["personnel"] }),
       ]);
