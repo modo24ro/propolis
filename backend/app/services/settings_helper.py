@@ -14,6 +14,14 @@ DEFAULT_SETTINGS: dict[str, tuple[str, str, str, str]] = {
     "max_failed_logins": ("5", "int", "security", "Număr maxim de autentificări eșuate înainte de blocare"),
     "lockout_minutes": ("15", "int", "security", "Durata blocării temporare a contului (minute)"),
     "session_timeout_minutes": ("480", "int", "security", "Durata maximă de valabilitate a sesiunii (minute)"),
+    # Backup Strategy Policy
+    "backup_auto_enabled": ("true", "bool", "backup", "Activare backup automat programat al bazei de date"),
+    "backup_frequency": ("daily", "string", "backup", "Frecvența backup-ului automat (daily, every_12h, weekly, manual)"),
+    "backup_schedule_time": ("02:00", "string", "backup", "Ora execuției automate (HH:MM, fus orar sistem)"),
+    "backup_retention_days": ("30", "int", "backup", "Perioada de retenție a arhivelor de backup (zile)"),
+    "backup_max_count": ("30", "int", "backup", "Numărul maxim de arhive păstrate simultan"),
+    "backup_auto_prune": ("true", "bool", "backup", "Curățare automată a arhivelor expirate după backup"),
+    "backup_include_pre_restore": ("true", "bool", "backup", "Creare automată snapshot de siguranță înainte de restaurare"),
 }
 
 

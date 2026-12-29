@@ -14,6 +14,7 @@ from app.services.scheduling import (
     parse_shift_window,
     validate_shift_assignment,
 )
+from app.services.scheduling_rules_engine import evaluate_scheduling_rules
 from app.services.settings_helper import get_setting
 
 shifts_bp = Blueprint("shifts", __name__, url_prefix="/api/v1/shifts")
@@ -181,6 +182,10 @@ def validate_shift_endpoint():
         end_dt=e_utc,
         exclude_shift_id=data.get("exclude_shift_id"),
         tz_name=tz_name,
+        shift_type_id=int(data["shift_type_id"]) if data.get("shift_type_id") else None,
+        team_id=int(data["team_id"]) if data.get("team_id") else None,
+        department_id=int(data["department_id"]) if data.get("department_id") else None,
+        operation_type="shift.validate",
     )
     res["can_override"] = g.current_user.has_permission("schedules.override")
     return jsonify(res)
@@ -223,24 +228,28 @@ def create_shift():
 
     try:
         person = _lock_personnel_if_pg(personnel_id)
-        validation = validate_shift_assignment(
-            personnel_id=personnel_id,
-            shift_date=s_date,
-            start_dt=s_utc,
-            end_dt=e_utc,
-            tz_name=tz_name,
-        )
-        ok, err_resp = _check_override_allowed(validation, data)
-        if not ok:
-            db.session.rollback()
-            return err_resp
-
         team_id = data.get("team_id") or (person.team_id if person else None)
         department_id = data.get("department_id") or (person.department_id if person else None)
         if team_id and not department_id:
             t_obj = db.session.get(Team, int(team_id))
             if t_obj:
                 department_id = t_obj.department_id
+
+        validation = validate_shift_assignment(
+            personnel_id=personnel_id,
+            shift_date=s_date,
+            start_dt=s_utc,
+            end_dt=e_utc,
+            tz_name=tz_name,
+            shift_type_id=int(shift_type_id),
+            team_id=int(team_id) if team_id else None,
+            department_id=int(department_id) if department_id else None,
+            operation_type="shift.create",
+        )
+        ok, err_resp = _check_override_allowed(validation, data)
+        if not ok:
+            db.session.rollback()
+            return err_resp
 
         has_override = bool(validation["has_warnings"] and data.get("override_warnings"))
         override_reason = (data.get("override_reason") or "").strip() if has_override else None
@@ -264,6 +273,26 @@ def create_shift():
         )
         db.session.add(shift)
         db.session.flush()
+
+        # Record rule execution history & dispatch rule notifications inside transaction
+        if (validation.get("rule_evaluation") or {}).get("evaluated_count", 0) > 0:
+            evaluate_scheduling_rules(
+                personnel_id=personnel_id,
+                shift_date=s_date,
+                start_dt=s_utc,
+                end_dt=e_utc,
+                shift_type_id=int(shift_type_id),
+                team_id=int(team_id) if team_id else None,
+                department_id=int(department_id) if department_id else None,
+                exclude_shift_id=shift.id,
+                operation_type="shift.create",
+                tz_name=tz_name,
+                record_executions=True,
+                shift_id_for_log=shift.id,
+                override_requested=has_override,
+                override_reason=override_reason,
+                dispatch_notifications=True,
+            )
 
         shift_dict = shift.to_dict(tz_name=tz_name)
         log_audit(
@@ -358,6 +387,18 @@ def update_shift(shift_id: int):
 
     try:
         person = _lock_personnel_if_pg(personnel_id)
+        eff_shift_type_id = int(data["shift_type_id"]) if data.get("shift_type_id") else shift.shift_type_id
+        eff_team_id = (
+            (int(data["team_id"]) if data["team_id"] else None)
+            if "team_id" in data
+            else (shift.team_id or (person.team_id if person else None))
+        )
+        eff_dept_id = (
+            (int(data["department_id"]) if data["department_id"] else None)
+            if "department_id" in data
+            else (shift.department_id or (person.department_id if person else None))
+        )
+
         validation = {"valid": True, "has_errors": False, "has_warnings": False, "errors": [], "warnings": []}
         if new_status != "cancelled":
             validation = validate_shift_assignment(
@@ -367,6 +408,10 @@ def update_shift(shift_id: int):
                 end_dt=e_utc,
                 exclude_shift_id=shift.id,
                 tz_name=tz_name,
+                shift_type_id=eff_shift_type_id,
+                team_id=eff_team_id,
+                department_id=eff_dept_id,
+                operation_type="shift.update",
             )
             ok, err_resp = _check_override_allowed(validation, data)
             if not ok:
@@ -396,9 +441,11 @@ def update_shift(shift_id: int):
         if "notes" in data:
             shift.notes = (data["notes"] or "").strip()
 
-        if validation["has_warnings"] and data.get("override_warnings"):
+        has_upd_override = bool(validation["has_warnings"] and data.get("override_warnings"))
+        upd_override_reason = (data.get("override_reason") or "").strip() if has_upd_override else None
+        if has_upd_override:
             shift.has_override = True
-            shift.override_reason = (data.get("override_reason") or "").strip()
+            shift.override_reason = upd_override_reason
             log_audit(
                 action_type="schedule.override_warning",
                 entity_type="shift",
@@ -408,6 +455,25 @@ def update_shift(shift_id: int):
                     "override_reason": shift.override_reason,
                     "warnings": validation["warnings"],
                 },
+            )
+
+        if new_status != "cancelled" and (validation.get("rule_evaluation") or {}).get("evaluated_count", 0) > 0:
+            evaluate_scheduling_rules(
+                personnel_id=personnel_id,
+                shift_date=s_date,
+                start_dt=s_utc,
+                end_dt=e_utc,
+                shift_type_id=eff_shift_type_id,
+                team_id=eff_team_id,
+                department_id=eff_dept_id,
+                exclude_shift_id=shift.id,
+                operation_type="shift.update",
+                tz_name=tz_name,
+                record_executions=True,
+                shift_id_for_log=shift.id,
+                override_requested=has_upd_override,
+                override_reason=upd_override_reason,
+                dispatch_notifications=True,
             )
 
         updated_dict = shift.to_dict(tz_name=tz_name)
@@ -516,6 +582,10 @@ def copy_shift(shift_id: int):
             start_dt=s_utc,
             end_dt=e_utc,
             tz_name=tz_name,
+            shift_type_id=src.shift_type_id,
+            team_id=src.team_id,
+            department_id=src.department_id,
+            operation_type="shift.copy",
         )
         ok, err_resp = _check_override_allowed(validation, data)
         if not ok:
@@ -592,6 +662,10 @@ def _duplicate_shifts_window(
             start_dt=s_utc,
             end_dt=e_utc,
             tz_name=tz_name,
+            shift_type_id=src.shift_type_id,
+            team_id=src.team_id,
+            department_id=src.department_id,
+            operation_type="schedule.duplicate",
         )
         if validation["has_errors"]:
             skipped.append(
@@ -728,6 +802,67 @@ def publish_schedule():
         q = q.filter(Shift.team_id == int(team_id))
 
     drafts = q.all()
+    tz_name = get_setting("timezone", "Europe/Bucharest")
+    override_warnings = bool(data.get("override_warnings", False))
+    override_reason = (data.get("override_reason") or "").strip()
+    can_override_publish = (
+        override_warnings
+        and len(override_reason) >= 5
+        and g.current_user.has_permission("schedules.override")
+    )
+
+    publish_blocks: list[dict] = []
+    for s in drafts:
+        rule_eval = evaluate_scheduling_rules(
+            personnel_id=s.personnel_id,
+            shift_date=s.shift_date,
+            start_dt=s.start_datetime,
+            end_dt=s.end_datetime,
+            shift_type_id=s.shift_type_id,
+            team_id=s.team_id,
+            department_id=s.department_id,
+            exclude_shift_id=s.id,
+            operation_type="schedule.publish",
+            tz_name=tz_name,
+            record_executions=True,
+            shift_id_for_log=s.id,
+            override_requested=can_override_publish,
+            override_reason=override_reason if can_override_publish else None,
+            dispatch_notifications=False,
+        )
+        if rule_eval["publish_blockers"] or rule_eval["blocked"]:
+            for blk in (rule_eval["publish_blockers"] or rule_eval["blocking"]):
+                publish_blocks.append(
+                    {
+                        "shift_id": s.id,
+                        "shift_date": s.shift_date.isoformat(),
+                        "rule_name": blk.get("rule_name"),
+                        "message": blk.get("message"),
+                    }
+                )
+
+    if publish_blocks and not can_override_publish:
+        db.session.commit()  # Commit recorded blocked rule executions for audit trail
+        first = publish_blocks[0]
+        return (
+            jsonify(
+                {
+                    "error": f"Publicarea a fost blocată de regula „{first['rule_name']}”: {first['message']}",
+                    "code": "PUBLISH_BLOCKED_BY_RULES",
+                    "publish_blocks": publish_blocks,
+                }
+            ),
+            409,
+        )
+
+    if publish_blocks and can_override_publish:
+        log_audit(
+            action_type="schedule.override_warning",
+            entity_type="schedule",
+            entity_label=f"Suprascriere publicare {start_d.strftime('%d.%m.%Y')} – {end_d.strftime('%d.%m.%Y')}",
+            new_value={"override_reason": override_reason, "publish_blocks": publish_blocks},
+        )
+
     for s in drafts:
         s.status = "published"
         s.updated_by_id = g.current_user.id

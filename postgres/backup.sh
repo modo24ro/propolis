@@ -13,7 +13,7 @@ mkdir -p "$BACKUP_DIR"
 OUTPUT_FILE="${BACKUP_DIR}/${DB_NAME}_${TIMESTAMP}.sql.gz"
 
 echo "[$(date -Iseconds)] Starting PostgreSQL backup -> ${OUTPUT_FILE}"
-docker compose exec -T postgres pg_dump -U "$DB_USER" -d "$DB_NAME" --no-owner --no-acl | gzip -9 > "$OUTPUT_FILE"
+docker compose exec -T postgres pg_dump -U "$DB_USER" -d "$DB_NAME" --clean --if-exists --no-owner --no-acl | gzip -9 > "$OUTPUT_FILE"
 echo "[$(date -Iseconds)] Backup completed successfully ($(du -h "$OUTPUT_FILE" | cut -f1))"
 
 # Prune old backups beyond retention window

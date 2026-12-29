@@ -59,7 +59,7 @@ def update_settings():
     updated_keys = {}
 
     for key, val in data.items():
-        if key not in DEFAULT_SETTINGS:
+        if key not in DEFAULT_SETTINGS or key.startswith("backup_"):
             continue
         if key == "timezone" and str(val) not in available_timezones():
             return jsonify({"error": f"Fus orar invalid: {val}"}), 400

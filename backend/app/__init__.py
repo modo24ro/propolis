@@ -5,6 +5,7 @@ from sqlalchemy import or_, text
 from app.api.audit import audit_bp
 from app.api.auth import auth_bp
 from app.api.availability import availability_bp
+from app.api.backups import backups_bp
 from app.api.dashboard import dashboard_bp
 from app.api.departments import departments_bp
 from app.api.errors import register_error_handlers
@@ -12,6 +13,7 @@ from app.api.notifications import notifications_bp
 from app.api.personnel import personnel_bp
 from app.api.reports import reports_bp
 from app.api.roles import roles_bp
+from app.api.rules import rules_bp
 from app.api.settings import settings_bp
 from app.api.setup import setup_bp
 from app.api.shifts import shifts_bp
@@ -22,6 +24,7 @@ from app.extensions import cors, db, jwt, limiter, migrate
 from app.models import Department, Personnel, Team, User
 from app.security import register_security_headers
 from app.security.rbac import require_auth
+from app.services.backup_service import start_backup_scheduler
 
 
 def create_app(config_class=Config) -> Flask:
@@ -29,6 +32,7 @@ def create_app(config_class=Config) -> Flask:
     app.config.from_object(config_class)
 
     os.makedirs(os.path.join(app.config["UPLOAD_FOLDER"], "avatars"), exist_ok=True)
+    os.makedirs(app.config["BACKUP_FOLDER"], exist_ok=True)
 
     # Initialize extensions
     db.init_app(app)
@@ -55,13 +59,17 @@ def create_app(config_class=Config) -> Flask:
         personnel_bp,
         availability_bp,
         shifts_bp,
+        rules_bp,
         dashboard_bp,
         reports_bp,
         notifications_bp,
         audit_bp,
         settings_bp,
+        backups_bp,
     ):
         app.register_blueprint(bp)
+
+    start_backup_scheduler(app)
 
     @app.get("/api/v1/health")
     def health():

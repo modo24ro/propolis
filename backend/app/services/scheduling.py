@@ -75,6 +75,80 @@ def parse_shift_window(
     return s_date, s_utc, e_utc, duration_minutes
 
 
+def _attach_custom_rule_evaluation(
+    *,
+    errors: list[dict],
+    warnings: list[dict],
+    personnel_id: int | None,
+    shift_date: date,
+    start_utc: datetime,
+    end_utc: datetime,
+    shift_type_id: int | None,
+    team_id: int | None,
+    department_id: int | None,
+    exclude_shift_id: int | None,
+    operation_type: str,
+    tz_name: str,
+) -> dict | None:
+    from app.services.scheduling_rules_engine import evaluate_scheduling_rules
+
+    rule_eval = evaluate_scheduling_rules(
+        personnel_id=personnel_id,
+        shift_date=shift_date,
+        start_dt=start_utc,
+        end_dt=end_utc,
+        shift_type_id=shift_type_id,
+        team_id=team_id,
+        department_id=department_id,
+        exclude_shift_id=exclude_shift_id,
+        operation_type=operation_type,
+        tz_name=tz_name,
+        record_executions=False,
+        is_simulation=False,
+        dispatch_notifications=False,
+    )
+
+    for b in rule_eval["blocking"]:
+        errors.append(
+            {
+                "code": f"rule:{b['action_type']}",
+                "severity": "error",
+                "rule_id": b.get("rule_id"),
+                "rule_name": b.get("rule_name"),
+                "message": f"[Regulă: {b['rule_name']}] {b['message']}",
+            }
+        )
+    for r_item in rule_eval["restricted"]:
+        warnings.append(
+            {
+                "code": f"rule:{r_item['action_type']}",
+                "severity": "warning",
+                "rule_id": r_item.get("rule_id"),
+                "rule_name": r_item.get("rule_name"),
+                "message": f"[Regulă: {r_item['rule_name']}] {r_item['message']}",
+            }
+        )
+    for conf in rule_eval["conflicts"]:
+        warnings.append(
+            {
+                "code": "rule:conflict",
+                "severity": "warning",
+                "message": f"[Conflict reguli] {conf['message']}",
+            }
+        )
+    for w_item in rule_eval["warnings"]:
+        warnings.append(
+            {
+                "code": f"rule:{w_item['action_type']}",
+                "severity": "warning",
+                "rule_id": w_item.get("rule_id"),
+                "rule_name": w_item.get("rule_name"),
+                "message": f"[Regulă: {w_item['rule_name']}] {w_item['message']}",
+            }
+        )
+    return rule_eval
+
+
 def validate_shift_assignment(
     personnel_id: int | None,
     shift_date: date,
@@ -82,6 +156,11 @@ def validate_shift_assignment(
     end_dt: datetime,
     exclude_shift_id: int | None = None,
     tz_name: str | None = None,
+    shift_type_id: int | None = None,
+    team_id: int | None = None,
+    department_id: int | None = None,
+    operation_type: str = "shift.validate",
+    evaluate_custom_rules: bool = True,
 ) -> dict:
     """
     Validate a shift assignment against all scheduling rules:
@@ -138,6 +217,24 @@ def validate_shift_assignment(
         )
 
     if personnel_id is None:
+        rule_eval = (
+            _attach_custom_rule_evaluation(
+                errors=errors,
+                warnings=warnings,
+                personnel_id=None,
+                shift_date=shift_date,
+                start_utc=start_utc,
+                end_utc=end_utc,
+                shift_type_id=shift_type_id,
+                team_id=team_id,
+                department_id=department_id,
+                exclude_shift_id=exclude_shift_id,
+                operation_type=operation_type,
+                tz_name=tz.key,
+            )
+            if evaluate_custom_rules
+            else None
+        )
         return {
             "valid": len(errors) == 0,
             "has_errors": len(errors) > 0,
@@ -145,6 +242,7 @@ def validate_shift_assignment(
             "errors": errors,
             "warnings": warnings,
             "duration_minutes": duration_minutes,
+            "rule_evaluation": rule_eval,
         }
 
     person = db.session.get(Personnel, personnel_id)
@@ -300,6 +398,25 @@ def validate_shift_assignment(
             }
         )
 
+    rule_eval = (
+        _attach_custom_rule_evaluation(
+            errors=errors,
+            warnings=warnings,
+            personnel_id=personnel_id,
+            shift_date=shift_date,
+            start_utc=start_utc,
+            end_utc=end_utc,
+            shift_type_id=shift_type_id,
+            team_id=team_id,
+            department_id=department_id,
+            exclude_shift_id=exclude_shift_id,
+            operation_type=operation_type,
+            tz_name=tz.key,
+        )
+        if evaluate_custom_rules
+        else None
+    )
+
     return {
         "valid": len(errors) == 0,
         "has_errors": len(errors) > 0,
@@ -307,6 +424,7 @@ def validate_shift_assignment(
         "errors": errors,
         "warnings": warnings,
         "duration_minutes": duration_minutes,
+        "rule_evaluation": rule_eval,
     }
 
 

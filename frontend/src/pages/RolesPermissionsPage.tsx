@@ -29,6 +29,7 @@ const MODULE_LABELS: Record<string, string> = {
   teams: "Echipe",
   availability: "Disponibilitate",
   schedules: "Planificări și Ture",
+  rules: "Reguli de Programare",
   reports: "Rapoarte",
   notifications: "Notificări",
   audit: "Jurnal Audit",

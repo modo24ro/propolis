@@ -4,6 +4,7 @@ export const en: TranslationDict = {
   nav: {
     dashboard: "Dashboard",
     schedule: "Calendar / Scheduling",
+    rules: "Scheduling Rules",
     personnel: "Personnel",
     teams: "Teams",
     departments: "Departments",

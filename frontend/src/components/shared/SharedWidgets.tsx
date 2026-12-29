@@ -7,6 +7,7 @@ import {
   CalendarDays,
   ClipboardList,
   FileBarChart2,
+  GitBranch,
   LayoutDashboard,
   Settings,
   ShieldCheck,
@@ -16,7 +17,6 @@ import {
   UsersRound,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { useAuth } from "@/contexts/AuthContext";
 import { useI18n } from "@/i18n";
 
 export function StatusBadge({ status }: { status: string }) {
@@ -65,6 +65,7 @@ interface RouteHeaderMeta {
 const ROUTE_HEADER_META: Record<string, RouteHeaderMeta> = {
   "/": { icon: LayoutDashboard, eyebrow: "Operațional", accent: "#2878D0" },
   "/schedule": { icon: CalendarDays, eyebrow: "Planificare ture", accent: "#2878D0" },
+  "/rules": { icon: GitBranch, eyebrow: "Motor reguli & automatizare", accent: "#7C3AED" },
   "/personnel": { icon: Users, eyebrow: "Management efective", accent: "#2878D0" },
   "/teams": { icon: UsersRound, eyebrow: "Structură operativă", accent: "#0D9488" },
   "/departments": { icon: Building2, eyebrow: "Organizare unitate", accent: "#2878D0" },
@@ -102,7 +103,6 @@ export function PageHeader({
   badge?: React.ReactNode;
 }) {
   const { pathname } = useLocation();
-  const { setupStatus } = useAuth();
   const meta = getRouteMeta(pathname);
   const Icon = icon || meta.icon;
   const resolvedEyebrow = eyebrow || meta.eyebrow;
@@ -141,12 +141,6 @@ export function PageHeader({
                 />
                 {resolvedEyebrow}
               </span>
-              {setupStatus?.department_name && (
-                <span className="hidden sm:inline-flex items-center gap-1.5 text-[10px] font-medium text-muted-foreground/80">
-                  <span className="opacity-45">·</span>
-                  <span>{setupStatus.department_name}</span>
-                </span>
-              )}
               {badge && (
                 <span className="inline-flex items-center rounded-full border border-border/80 bg-muted/60 px-2 py-0.5 font-mono text-[10px] font-semibold text-foreground/90 tabular-nums">
                   {badge}

@@ -6,11 +6,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install system dependencies: DejaVu fonts for Romanian PDF diacritics (ă â î ș ț)
+# Install system dependencies: DejaVu fonts for Romanian PDF diacritics (ă â î ș ț) + PostgreSQL client for native pg_dump/psql backups
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         fonts-dejavu-core \
         libpq5 \
+        postgresql-client \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
@@ -21,7 +22,7 @@ COPY . .
 RUN sed -i 's/\r$//' /app/entrypoint.sh \
     && chmod +x /app/entrypoint.sh \
     && useradd -m -u 1000 appuser \
-    && mkdir -p /app/uploads/avatars \
+    && mkdir -p /app/uploads/avatars /app/backups \
     && chown -R appuser:appuser /app
 
 USER appuser

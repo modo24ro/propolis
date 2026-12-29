@@ -5,8 +5,9 @@ from app.extensions import db as _db
 
 
 @pytest.fixture()
-def app():
+def app(tmp_path):
     app = create_app(TestingConfig)
+    app.config["BACKUP_FOLDER"] = str(tmp_path / "backups")
     with app.app_context():
         _db.create_all()
         yield app

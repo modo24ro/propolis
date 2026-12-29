@@ -2,6 +2,7 @@ export const ro = {
   nav: {
     dashboard: "Tablou de bord",
     schedule: "Calendar / Planificare",
+    rules: "Reguli de programare",
     personnel: "Personal",
     teams: "Echipe",
     departments: "Departamente",

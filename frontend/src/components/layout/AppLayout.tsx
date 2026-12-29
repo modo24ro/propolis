@@ -10,6 +10,7 @@ import {
   ChevronRight,
   ClipboardList,
   FileBarChart2,
+  GitBranch,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -46,6 +47,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { to: "/", labelKey: "dashboard", icon: LayoutDashboard, permission: "dashboard.view", section: "operations" },
   { to: "/schedule", labelKey: "schedule", icon: CalendarDays, permission: "schedules.view", section: "operations" },
+  { to: "/rules", labelKey: "rules", icon: GitBranch, permission: "rules.view", section: "operations" },
   { to: "/personnel", labelKey: "personnel", icon: Users, permission: "personnel.view", section: "organization" },
   { to: "/teams", labelKey: "teams", icon: UsersRound, permission: "teams.view", section: "organization" },
   { to: "/departments", labelKey: "departments", icon: Building2, permission: "departments.view", section: "organization" },
@@ -301,12 +303,8 @@ export function AppLayout() {
             </button>
 
             <div className="min-w-0">
-              <div className="hidden lg:flex items-center gap-1.5 text-xs text-muted-foreground">
-                <span className="truncate max-w-[220px]">
-                  {setupStatus?.department_name || "Secția 4 Poliție Iași"}
-                </span>
-                <span>/</span>
-                <span className="font-semibold text-foreground truncate">{pageTitle}</span>
+              <div className="hidden lg:flex items-center text-xs text-foreground font-semibold">
+                <span className="truncate">{pageTitle}</span>
               </div>
               <div className="text-sm sm:text-base font-semibold tracking-tight truncate lg:hidden">
                 {pageTitle}

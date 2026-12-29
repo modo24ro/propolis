@@ -17,6 +17,7 @@ import { ResetPasswordPage } from "@/pages/ResetPasswordPage";
 import { ProfilePage } from "@/pages/ProfilePage";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { SchedulePage } from "@/pages/SchedulePage";
+import { RulesPage } from "@/pages/RulesPage";
 import { PersonnelListPage } from "@/pages/PersonnelListPage";
 import { PersonnelProfilePage } from "@/pages/PersonnelProfilePage";
 import { TeamsPage } from "@/pages/TeamsPage";
@@ -105,6 +106,14 @@ function AppRoutes() {
           }
         />
         <Route
+          path="/rules"
+          element={
+            <PermissionGuard permission="rules.view">
+              <RulesPage />
+            </PermissionGuard>
+          }
+        />
+        <Route
           path="/personnel"
           element={
             <PermissionGuard permission="personnel.view">
@@ -178,7 +187,7 @@ function AppRoutes() {
           }
         />
         <Route
-          path="/settings"
+          path="/settings/*"
           element={
             <PermissionGuard permission="settings.manage">
               <SettingsPage />

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { AlertTriangle, Copy, Moon, ShieldAlert, Trash2 } from "lucide-react";
+import { AlertTriangle, Copy, Moon, ShieldAlert, Sparkles, Trash2 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import type { Personnel, Shift, ShiftType, ShiftValidationResult, Team } from "@/types";
@@ -145,6 +145,8 @@ export function ShiftModal({
       try {
         const res = await api.post<ShiftValidationResult>("/api/v1/shifts/validate", {
           personnel_id: personnelId ? Number(personnelId) : null,
+          shift_type_id: shiftTypeId ? Number(shiftTypeId) : null,
+          team_id: teamId ? Number(teamId) : null,
           shift_date: shiftDate,
           start_time: startTime,
           end_time: endTime,
@@ -156,7 +158,7 @@ export function ShiftModal({
       }
     }, 250);
     return () => clearTimeout(timer);
-  }, [open, personnelId, shiftDate, startTime, endTime, editingShift]);
+  }, [open, personnelId, shiftTypeId, teamId, shiftDate, startTime, endTime, editingShift]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -418,8 +420,12 @@ export function ShiftModal({
               </div>
             </div>
 
-            {/* Live Scheduling Conflict & Validation Panel */}
-            {validation && (validation.has_errors || validation.has_warnings) && (
+            {/* Live Scheduling Conflict, Custom Rules & Suggestions Panel */}
+            {validation &&
+              (validation.has_errors ||
+                validation.has_warnings ||
+                (validation.rule_evaluation?.suggestions?.length ?? 0) > 0 ||
+                (validation.rule_evaluation?.infos?.length ?? 0) > 0) && (
               <div className="space-y-2.5">
                 {validation.errors.length > 0 && (
                   <div className="rounded-lg border border-[#DC4545]/50 bg-[#DC4545]/10 p-3 space-y-1.5 text-xs">
@@ -468,6 +474,34 @@ export function ShiftModal({
                         )}
                       </div>
                     )}
+                  </div>
+                )}
+
+                {(validation.rule_evaluation?.suggestions?.length ?? 0) > 0 && (
+                  <div className="rounded-lg border border-[#2878D0]/35 bg-[#2878D0]/8 p-3 space-y-2 text-xs">
+                    <div className="font-semibold text-[#2878D0] flex items-center gap-1.5">
+                      <Sparkles className="h-4 w-4" />
+                      Sugestii din regulile de programare
+                    </div>
+                    {validation.rule_evaluation?.suggestions?.map((sug, i) => (
+                      <div key={i} className="space-y-1.5">
+                        <p className="text-foreground">{sug.message}</p>
+                        {sug.candidates && sug.candidates.length > 0 && canEdit && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {sug.candidates.map((cand) => (
+                              <button
+                                key={cand.personnel_id}
+                                type="button"
+                                onClick={() => handlePersonnelChange(String(cand.personnel_id))}
+                                className="rounded-full border border-[#2878D0]/40 bg-background px-2.5 py-0.5 text-[11px] font-medium text-[#2878D0] hover:bg-[#2878D0] hover:text-white transition-colors"
+                              >
+                                Alocă: {cand.full_name}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>

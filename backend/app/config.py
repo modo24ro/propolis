@@ -63,12 +63,18 @@ class Config:
         if o.strip()
     ]
 
-    # Uploads
+    # Uploads & Database Backups
     UPLOAD_FOLDER = os.getenv(
         "UPLOAD_FOLDER",
         os.path.join(os.path.dirname(os.path.dirname(__file__)), "uploads"),
     )
-    MAX_CONTENT_LENGTH = int(os.getenv("MAX_UPLOAD_MB", "5")) * 1024 * 1024
+    BACKUP_FOLDER = os.getenv(
+        "BACKUP_FOLDER",
+        os.path.join(os.path.dirname(os.path.dirname(__file__)), "backups"),
+    )
+    MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "5"))
+    MAX_BACKUP_UPLOAD_MB = int(os.getenv("MAX_BACKUP_UPLOAD_MB", "50"))
+    MAX_CONTENT_LENGTH = max(MAX_UPLOAD_MB, MAX_BACKUP_UPLOAD_MB) * 1024 * 1024
 
     # Defaults
     DEFAULT_TIMEZONE = os.getenv("DEFAULT_TIMEZONE", "Europe/Bucharest")

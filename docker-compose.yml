@@ -59,7 +59,9 @@ services:
       DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-Europe/Bucharest}
       DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-ro}
       UPLOAD_FOLDER: /app/uploads
+      BACKUP_FOLDER: /app/backups
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-5}
+      MAX_BACKUP_UPLOAD_MB: ${MAX_BACKUP_UPLOAD_MB:-50}
       GUNICORN_WORKERS: ${GUNICORN_WORKERS:-3}
       GUNICORN_THREADS: ${GUNICORN_THREADS:-4}
       GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-60}
@@ -72,6 +74,7 @@ services:
       TZ: ${DEFAULT_TIMEZONE:-Europe/Bucharest}
     volumes:
       - uploads_data:/app/uploads
+      - ./postgres/backups:/app/backups
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/v1/health')\""]
       interval: 10s

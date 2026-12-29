@@ -228,6 +228,26 @@ export interface ShiftValidationResult {
   warnings: ValidationIssue[];
   duration_minutes: number;
   can_override?: boolean;
+  rule_evaluation?: {
+    final_decision: string;
+    decision_label: string;
+    evaluated_count: number;
+    triggered_count: number;
+    infos?: Array<{ rule_name?: string; message: string }>;
+    suggestions?: Array<{
+      type: "personnel" | "shift_type" | "move_date";
+      rule_name: string;
+      message: string;
+      candidates?: Array<{
+        personnel_id: number;
+        full_name: string;
+        rank: string;
+        badge_number: string;
+        team_name: string | null;
+      }>;
+      suggested_date?: string;
+    }>;
+  } | null;
 }
 
 export interface ScheduleConflict {
