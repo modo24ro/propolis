@@ -100,7 +100,12 @@ function normalizeText(s: string): string {
     .toLowerCase();
 }
 
-const SelectNative = React.forwardRef<HTMLSelectElement, React.SelectHTMLAttributes<HTMLSelectElement>>(
+type SelectNativeProps = React.SelectHTMLAttributes<HTMLSelectElement> & {
+  /** Show long selected values without clipping and give the option list extra room. */
+  fullLabel?: boolean;
+};
+
+const SelectNative = React.forwardRef<HTMLSelectElement, SelectNativeProps>(
   (
     {
       className,
@@ -114,6 +119,7 @@ const SelectNative = React.forwardRef<HTMLSelectElement, React.SelectHTMLAttribu
       name,
       id,
       title,
+      fullLabel = false,
       ...rest
     },
     forwardedRef
@@ -316,7 +322,8 @@ const SelectNative = React.forwardRef<HTMLSelectElement, React.SelectHTMLAttribu
               aria-expanded={open}
               aria-haspopup="listbox"
               className={cn(
-                "group flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-input bg-background px-3 py-1.5 text-left text-sm shadow-[0_1px_2px_rgba(16,28,44,0.04)] ring-offset-background transition-all",
+                "group flex w-full items-center justify-between gap-2 rounded-lg border border-input bg-background px-3 text-left text-sm shadow-[0_1px_2px_rgba(16,28,44,0.04)] ring-offset-background transition-all",
+                fullLabel ? "h-auto min-h-10 py-2" : "h-10 py-1.5",
                 "hover:border-[#2878D0]/55 hover:bg-muted/20",
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2878D0]/35 focus-visible:border-[#2878D0]",
                 "data-[state=open]:border-[#2878D0] data-[state=open]:ring-2 data-[state=open]:ring-[#2878D0]/20",
@@ -326,7 +333,9 @@ const SelectNative = React.forwardRef<HTMLSelectElement, React.SelectHTMLAttribu
             >
               <span
                 className={cn(
-                  "truncate leading-snug",
+                  fullLabel
+                    ? "min-w-0 flex-1 whitespace-normal break-words leading-snug"
+                    : "truncate leading-snug",
                   isPlaceholderLike ? "text-muted-foreground" : "text-foreground font-medium"
                 )}
               >
@@ -349,7 +358,10 @@ const SelectNative = React.forwardRef<HTMLSelectElement, React.SelectHTMLAttribu
               }}
               onKeyDown={handleKeyDown}
               className={cn(
-                "z-[70] pointer-events-auto w-[var(--radix-popover-trigger-width)] min-w-[220px] max-w-[min(460px,calc(100vw-1.5rem))] overflow-hidden rounded-xl border border-border/90 bg-popover text-popover-foreground shadow-xl",
+                "z-[70] pointer-events-auto min-w-[220px] max-w-[min(460px,calc(100vw-1.5rem))] overflow-hidden rounded-xl border border-border/90 bg-popover text-popover-foreground shadow-xl",
+                fullLabel
+                  ? "w-[min(460px,calc(100vw-1.5rem))]"
+                  : "w-[var(--radix-popover-trigger-width)]",
                 "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:zoom-in-95"
               )}
             >

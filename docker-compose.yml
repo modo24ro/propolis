@@ -55,7 +55,7 @@ services:
       JWT_REFRESH_TOKEN_MINUTES: ${JWT_REFRESH_TOKEN_MINUTES:-480}
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg2://psm_admin:psm_dev_password_change_me@postgres:5432/police_staff_manager}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8084,http://127.0.0.1:8084}
       DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-Europe/Bucharest}
       DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-ro}
       UPLOAD_FOLDER: /app/uploads
@@ -108,7 +108,7 @@ services:
       frontend:
         condition: service_healthy
     ports:
-      - "${APP_HTTP_PORT:-8080}:80"
+      - "${APP_HTTP_PORT:-8084}:80"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
     networks:

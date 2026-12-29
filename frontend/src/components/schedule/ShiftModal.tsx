@@ -249,7 +249,7 @@ export function ShiftModal({
   return (
     <>
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl">
+      <DialogContent className="max-w-3xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {editingShift ? `Editare tură #${editingShift.id}` : "Creare tură nouă"}
@@ -314,6 +314,7 @@ export function ShiftModal({
                   value={shiftTypeId}
                   onChange={(e) => handleShiftTypeChange(e.target.value)}
                   disabled={!canEdit}
+                  fullLabel
                 >
                   {shiftTypes.map((st) => (
                     <option key={st.id} value={st.id}>
@@ -341,6 +342,7 @@ export function ShiftModal({
                   value={teamId}
                   onChange={(e) => setTeamId(e.target.value)}
                   disabled={!canEdit}
+                  fullLabel
                 >
                   <option value="">Fără echipă</option>
                   {teams.map((tm) => (

@@ -20,6 +20,12 @@ export interface User {
   locked_until: string | null;
   failed_login_attempts: number;
   last_login_at: string | null;
+  is_logged_in?: boolean;
+  active_sessions?: Array<{
+    ip_address: string | null;
+    last_active_at: string | null;
+  }>;
+  last_login_ip?: string | null;
   preferred_language: "ro" | "en";
   preferred_theme: "light" | "dark";
   personnel_id: number | null;

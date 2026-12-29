@@ -81,6 +81,8 @@ export function UsersPage() {
     queryKey: ["users-list", qs],
     queryFn: () =>
       api.get<{ items: User[]; total: number; page: number; pages: number }>(`/api/v1/users?${qs}`),
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: true,
   });
 
   const { data: rolesData } = useQuery({
@@ -96,6 +98,15 @@ export function UsersPage() {
 
   const roles = rolesData?.items ?? [];
   const items = data?.items ?? [];
+
+  const getLoginIpLabel = (u: User) => {
+    const activeIps = Array.from(
+      new Set((u.active_sessions ?? []).map((session) => session.ip_address).filter(Boolean))
+    );
+    if (u.is_logged_in && activeIps.length > 0) return `IP activ: ${activeIps.join(", ")}`;
+    if (u.last_login_ip) return `Ultimul IP: ${u.last_login_ip}`;
+    return "IP: —";
+  };
 
   const openCreate = () => {
     setEditing(null);
@@ -304,7 +315,7 @@ export function UsersPage() {
                     <th className="px-3 py-3">Utilizator / Email</th>
                     <th className="px-3 py-3">Rol</th>
                     <th className="px-3 py-3">Status</th>
-                    <th className="px-3 py-3">Ultima autentificare</th>
+                    <th className="px-3 py-3">Autentificare / IP</th>
                     <th className="px-3 py-3">Creat la</th>
                     <th className="px-3 py-3 text-right">Acțiuni</th>
                   </tr>
@@ -335,8 +346,16 @@ export function UsersPage() {
                           <Badge variant="secondary">Dezactivat</Badge>
                         )}
                       </td>
-                      <td className="px-3 py-3 tabular-nums text-muted-foreground">
-                        {formatDateTimeRO(u.last_login_at)}
+                      <td className="px-3 py-3 tabular-nums">
+                        <div className="flex items-center gap-1.5">
+                          <Badge variant={u.is_logged_in ? "success" : "secondary"}>
+                            {u.is_logged_in ? "Conectat" : "Deconectat"}
+                          </Badge>
+                          <span className="text-muted-foreground">{formatDateTimeRO(u.last_login_at)}</span>
+                        </div>
+                        <div className="mt-1 break-all font-mono text-[10px] text-muted-foreground">
+                          {getLoginIpLabel(u)}
+                        </div>
                       </td>
                       <td className="px-3 py-3 tabular-nums text-muted-foreground">
                         {formatDateRO(u.created_at)}
@@ -436,6 +455,17 @@ export function UsersPage() {
                         {r.name}
                       </Badge>
                     ))}
+                  </div>
+                  <div className="space-y-1 border-t pt-2">
+                    <div className="flex items-center gap-2">
+                      <Badge variant={u.is_logged_in ? "success" : "secondary"}>
+                        {u.is_logged_in ? "Conectat" : "Deconectat"}
+                      </Badge>
+                      <span className="text-muted-foreground">{formatDateTimeRO(u.last_login_at)}</span>
+                    </div>
+                    <div className="break-all font-mono text-[10px] text-muted-foreground">
+                      {getLoginIpLabel(u)}
+                    </div>
                   </div>
                   <div className="flex flex-wrap justify-end gap-1.5 pt-1 border-t">
                     {hasPermission("users.edit") && (

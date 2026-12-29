@@ -6,6 +6,9 @@ from app.models.system import AuditLog
 def get_client_ip() -> str | None:
     if not has_request_context():
         return None
+    real_ip = request.headers.get("X-Real-IP")
+    if real_ip:
+        return real_ip.strip()[:64] or None
     forwarded = request.headers.get("X-Forwarded-For")
     if forwarded:
         return forwarded.split(",")[0].strip()[:64]

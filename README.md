@@ -59,14 +59,14 @@ Aplicația pornește automat:
 - **Redis 7** (rate limiting & caching)
 - **Backend Flask + Gunicorn** (rulează automat migrările Alembic `flask db upgrade` la pornire)
 - **Frontend React/Vite** (build de producție optimizat)
-- **Nginx Reverse Proxy** (expus implicit pe portul `8080`, configurabil prin `APP_HTTP_PORT`)
+- **Nginx Reverse Proxy** (expus implicit pe portul `8084`, configurabil prin `APP_HTTP_PORT`)
 
 ### 3. Inițializare Administrator
 
 Deschideți browserul la:
 
 ```text
-http://localhost:8080
+http://localhost:8084
 ```
 
 La prima accesare va apărea **Wizard-ul de Inițializare** în 4 pași unde configurați unitatea și creați contul inițial **Super Administrator** (opțional cu date demonstrative sintetice pentru testare).

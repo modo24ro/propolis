@@ -1,6 +1,6 @@
 import re
 from flask import Blueprint, g, jsonify, request
-from sqlalchemy import asc, desc, or_
+from sqlalchemy import asc, desc, func, or_
 
 from app.extensions import db
 from app.models.auth import LoginHistory, Permission, Role, User, UserPermission, UserSession
@@ -62,9 +62,68 @@ def list_users():
     total = q.count()
     items = q.offset((page - 1) * per_page).limit(per_page).all()
 
+    user_ids = [user.id for user in items]
+    sessions_by_user: dict[int, list[UserSession]] = {}
+    last_login_ip_by_user: dict[int, str | None] = {}
+    if user_ids:
+        now = utcnow()
+        active_sessions = (
+            UserSession.query.filter(
+                UserSession.user_id.in_(user_ids),
+                UserSession.is_revoked.is_(False),
+                UserSession.expires_at > now,
+            )
+            .order_by(UserSession.last_active_at.desc())
+            .all()
+        )
+        for session in active_sessions:
+            sessions_by_user.setdefault(session.user_id, []).append(session)
+
+        ranked_logins = (
+            db.session.query(
+                LoginHistory.user_id.label("user_id"),
+                LoginHistory.ip_address.label("ip_address"),
+                func.row_number()
+                .over(
+                    partition_by=LoginHistory.user_id,
+                    order_by=(LoginHistory.created_at.desc(), LoginHistory.id.desc()),
+                )
+                .label("login_rank"),
+            )
+            .filter(
+                LoginHistory.user_id.in_(user_ids),
+                LoginHistory.success.is_(True),
+            )
+            .subquery()
+        )
+        latest_logins = db.session.query(ranked_logins).filter(ranked_logins.c.login_rank == 1).all()
+        for login in latest_logins:
+            last_login_ip_by_user[login.user_id] = login.ip_address
+
+    user_items = []
+    for user in items:
+        user_sessions = sessions_by_user.get(user.id, [])
+        item = user.to_dict(include_permissions=True)
+        item.update(
+            {
+                "is_logged_in": bool(user_sessions) and user.is_active and not user.is_locked(),
+                "active_sessions": [
+                    {
+                        "ip_address": session.ip_address,
+                        "last_active_at": session.last_active_at.isoformat()
+                        if session.last_active_at
+                        else None,
+                    }
+                    for session in user_sessions
+                ],
+                "last_login_ip": last_login_ip_by_user.get(user.id),
+            }
+        )
+        user_items.append(item)
+
     return jsonify(
         {
-            "items": [u.to_dict(include_permissions=True) for u in items],
+            "items": user_items,
             "total": total,
             "page": page,
             "per_page": per_page,
