@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { AlertCircle, CalendarRange, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, GripVertical, Plus, Printer, Tags, Users } from "lucide-react";
+import { AlertCircle, CalendarRange, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, Columns3, GripVertical, Plus, Printer, Tags, Trash2, Users } from "lucide-react";
 import type { Personnel, PersonnelAvailability, Shift, ShiftType } from "@/types";
 import { cn, DAY_NAMES_SHORT_RO, formatDateRO, toISODateLocal } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -26,7 +26,7 @@ interface MonthlyRosterViewProps {
   canManageLabels: boolean;
   exporting: boolean;
   onNavigateMonth: (direction: -1 | 1) => void;
-  onExportPdf: () => void;
+  onExportPdf: (columnPreferences: RosterColumnPreferences) => void;
   onLabelCreated: () => void;
   onAssign: (dateIso: string, personnelIds: number[], shiftTypeId: number) => void;
   onOpenShiftEditor: (dateIso: string, personnelId: number, shiftTypeId: number) => void;
@@ -34,6 +34,128 @@ interface MonthlyRosterViewProps {
 }
 
 const DAY_COL_WIDTH = 40;
+const ROSTER_COLUMNS_STORAGE_KEY = "propolis.monthly-roster.columns.v1";
+
+type RosterMetric =
+  | "plannedHours"
+  | "normHours"
+  | "weekendHours"
+  | "weekdayHours"
+  | "balanceHours"
+  | "shiftCount"
+  | "s1"
+  | "s2"
+  | "s3"
+  | "coDays"
+  | "cmDays"
+  | "cpDays";
+
+type RosterOperator = "+" | "-" | "*" | "/";
+
+interface CustomRosterColumn {
+  id: string;
+  name: string;
+  leftMetric: RosterMetric;
+  operator: RosterOperator;
+  rightMetric: RosterMetric;
+}
+
+interface RosterColumnPreferences {
+  visibleColumnIds: string[];
+  customColumns: CustomRosterColumn[];
+}
+
+const OPTIONAL_ROSTER_COLUMNS = [
+  { id: "rank", label: "Grad / funcție", width: 116 },
+  { id: "s1", label: "Total S1", width: 42 },
+  { id: "s2", label: "Total S2", width: 42 },
+  { id: "s3", label: "Total S3", width: 42 },
+  { id: "norm", label: "Normă lunară", width: 78 },
+  { id: "planned", label: "Planificate / total lună", width: 112 },
+  { id: "weekend", label: "Weekend / total lună", width: 112 },
+] as const;
+
+const DEFAULT_ROSTER_COLUMN_PREFERENCES: RosterColumnPreferences = {
+  visibleColumnIds: ["s1", "s2", "s3", "norm", "planned", "weekend"],
+  customColumns: [],
+};
+
+const ROSTER_METRICS: { id: RosterMetric; label: string }[] = [
+  { id: "plannedHours", label: "Ore planificate" },
+  { id: "normHours", label: "Normă lunară" },
+  { id: "weekendHours", label: "Ore weekend" },
+  { id: "weekdayHours", label: "Ore lucrate L–V" },
+  { id: "balanceHours", label: "Diferență față de normă" },
+  { id: "shiftCount", label: "Număr ture" },
+  { id: "s1", label: "Total S1" },
+  { id: "s2", label: "Total S2" },
+  { id: "s3", label: "Total S3" },
+  { id: "coDays", label: "Zile CO" },
+  { id: "cmDays", label: "Zile CM" },
+  { id: "cpDays", label: "Zile CP" },
+];
+
+const ROSTER_OPERATORS: { id: RosterOperator; label: string }[] = [
+  { id: "+", label: "Adună (+)" },
+  { id: "-", label: "Scade (−)" },
+  { id: "*", label: "Înmulțește (×)" },
+  { id: "/", label: "Împarte (÷)" },
+];
+
+function isRosterMetric(value: unknown): value is RosterMetric {
+  return typeof value === "string" && ROSTER_METRICS.some((metric) => metric.id === value);
+}
+
+function isRosterOperator(value: unknown): value is RosterOperator {
+  return typeof value === "string" && ROSTER_OPERATORS.some((operator) => operator.id === value);
+}
+
+function loadRosterColumnPreferences(): RosterColumnPreferences {
+  if (typeof window === "undefined") return DEFAULT_ROSTER_COLUMN_PREFERENCES;
+  try {
+    const raw = window.localStorage.getItem(ROSTER_COLUMNS_STORAGE_KEY);
+    if (!raw) return DEFAULT_ROSTER_COLUMN_PREFERENCES;
+    const parsed = JSON.parse(raw) as Partial<RosterColumnPreferences>;
+    const knownColumnIds = new Set<string>(OPTIONAL_ROSTER_COLUMNS.map((column) => column.id));
+    const visibleColumnIds = Array.isArray(parsed.visibleColumnIds)
+      ? parsed.visibleColumnIds.filter((id): id is string => typeof id === "string" && knownColumnIds.has(id))
+      : DEFAULT_ROSTER_COLUMN_PREFERENCES.visibleColumnIds;
+    const customColumns = Array.isArray(parsed.customColumns)
+      ? parsed.customColumns.filter((column): column is CustomRosterColumn =>
+          Boolean(
+            column &&
+              typeof column.id === "string" &&
+              typeof column.name === "string" &&
+              isRosterMetric(column.leftMetric) &&
+              isRosterOperator(column.operator) &&
+              isRosterMetric(column.rightMetric)
+          )
+        )
+      : [];
+    return { visibleColumnIds, customColumns };
+  } catch {
+    return DEFAULT_ROSTER_COLUMN_PREFERENCES;
+  }
+}
+
+function evaluateCustomColumn(column: CustomRosterColumn, metrics: Record<RosterMetric, number>) {
+  const left = metrics[column.leftMetric] || 0;
+  const right = metrics[column.rightMetric] || 0;
+  const result = column.operator === "+"
+    ? left + right
+    : column.operator === "-"
+    ? left - right
+    : column.operator === "*"
+    ? left * right
+    : right === 0
+    ? 0
+    : left / right;
+  return Number.isFinite(result) ? result : 0;
+}
+
+function formatRosterMetric(value: number) {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
 
 function shortShiftCode(code: string) {
   const known: Record<string, string> = {
@@ -93,6 +215,12 @@ export function MonthlyRosterView({
   const { t } = useI18n();
   const [selectedPersonnel, setSelectedPersonnel] = useState<Set<number>>(new Set());
   const [labelsOpen, setLabelsOpen] = useState(false);
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const [columnPreferences, setColumnPreferences] = useState<RosterColumnPreferences>(loadRosterColumnPreferences);
+  const [customColumnName, setCustomColumnName] = useState("");
+  const [customLeftMetric, setCustomLeftMetric] = useState<RosterMetric>("plannedHours");
+  const [customOperator, setCustomOperator] = useState<RosterOperator>("+");
+  const [customRightMetric, setCustomRightMetric] = useState<RosterMetric>("weekendHours");
   const [cellMenu, setCellMenu] = useState<{ dateIso: string; personnelId: number } | null>(null);
   const [draggedShiftTypeId, setDraggedShiftTypeId] = useState<number | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
@@ -112,6 +240,45 @@ export function MonthlyRosterView({
     [activeShiftTypes]
   );
   const [selectedShiftTypeId, setSelectedShiftTypeId] = useState<number | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(ROSTER_COLUMNS_STORAGE_KEY, JSON.stringify(columnPreferences));
+    } catch {
+      // Keep the roster usable when browser storage is unavailable.
+    }
+  }, [columnPreferences]);
+
+  const visibleColumnIds = useMemo(() => new Set(columnPreferences.visibleColumnIds), [columnPreferences.visibleColumnIds]);
+  const rankVisible = visibleColumnIds.has("rank");
+  const visibleSummaryColumns = useMemo(
+    () => OPTIONAL_ROSTER_COLUMNS.filter((column) => column.id !== "rank" && visibleColumnIds.has(column.id)),
+    [visibleColumnIds]
+  );
+  const identityColumnCount = rankVisible ? 3 : 2;
+
+  const toggleRosterColumn = (id: string, visible: boolean) => {
+    setColumnPreferences((current) => ({
+      ...current,
+      visibleColumnIds: visible
+        ? Array.from(new Set([...current.visibleColumnIds, id]))
+        : current.visibleColumnIds.filter((columnId) => columnId !== id),
+    }));
+  };
+
+  const addCustomRosterColumn = () => {
+    const name = customColumnName.trim();
+    if (name.length < 2) return;
+    const column: CustomRosterColumn = {
+      id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name,
+      leftMetric: customLeftMetric,
+      operator: customOperator,
+      rightMetric: customRightMetric,
+    };
+    setColumnPreferences((current) => ({ ...current, customColumns: [...current.customColumns, column] }));
+    setCustomColumnName("");
+  };
 
   useEffect(() => {
     setSelectedDate(dayIsos.includes(anchorDateIso) ? anchorDateIso : dayIsos[0] || "");
@@ -149,12 +316,13 @@ export function MonthlyRosterView({
   }, [shifts]);
 
   const personRosterTotals = useMemo(() => {
-    const map = new Map<number, { S1: number; S2: number; S3: number; weekendHours: number }>();
+    const map = new Map<number, { S1: number; S2: number; S3: number; shiftCount: number; weekendHours: number }>();
     for (const shift of shifts) {
       if (shift.status === "cancelled" || shift.personnel_id === null) continue;
-      const current = map.get(shift.personnel_id) || { S1: 0, S2: 0, S3: 0, weekendHours: 0 };
+      const current = map.get(shift.personnel_id) || { S1: 0, S2: 0, S3: 0, shiftCount: 0, weekendHours: 0 };
       const code = shortShiftCode(shift.shift_type_code || "");
       if (code === "S1" || code === "S2" || code === "S3") current[code] += 1;
+      current.shiftCount += 1;
       current.weekendHours += weekendHoursForShift(shift);
       map.set(shift.personnel_id, current);
     }
@@ -194,6 +362,29 @@ export function MonthlyRosterView({
     const counts = new Map<string, number>();
     for (const [key, ids] of marked) counts.set(key, ids.size);
     return counts;
+  }, [availabilities, dayIsos]);
+
+  const leaveDaysByPerson = useMemo(() => {
+    const codeByType = { vacation: "coDays", medical_leave: "cmDays", parental_leave: "cpDays" } as const;
+    const datesByPerson = new Map<number, Record<"coDays" | "cmDays" | "cpDays", Set<string>>>();
+    for (const availability of availabilities) {
+      if (availability.status === "rejected" || !(availability.availability_type in codeByType)) continue;
+      const metricKey = codeByType[availability.availability_type as keyof typeof codeByType];
+      const personDates = datesByPerson.get(availability.personnel_id) || {
+        coDays: new Set<string>(),
+        cmDays: new Set<string>(),
+        cpDays: new Set<string>(),
+      };
+      for (const dateIso of dayIsos) {
+        if (availability.start_date <= dateIso && availability.end_date >= dateIso) personDates[metricKey].add(dateIso);
+      }
+      datesByPerson.set(availability.personnel_id, personDates);
+    }
+    return new Map(Array.from(datesByPerson, ([personnelId, dateSets]) => [personnelId, {
+      coDays: dateSets.coDays.size,
+      cmDays: dateSets.cmDays.size,
+      cpDays: dateSets.cpDays.size,
+    }]));
   }, [availabilities, dayIsos]);
 
   const personHours = useMemo(() => {
@@ -237,6 +428,24 @@ export function MonthlyRosterView({
   const totalS2 = personnel.reduce((total, person) => total + (personRosterTotals.get(person.id)?.S2 || 0), 0);
   const totalS3 = personnel.reduce((total, person) => total + (personRosterTotals.get(person.id)?.S3 || 0), 0);
   const totalWeekendHours = personnel.reduce((total, person) => total + (personRosterTotals.get(person.id)?.weekendHours || 0), 0);
+  const totalShiftCount = personnel.reduce((total, person) => total + (personRosterTotals.get(person.id)?.shiftCount || 0), 0);
+  const totalCoDays = personnel.reduce((total, person) => total + (leaveDaysByPerson.get(person.id)?.coDays || 0), 0);
+  const totalCmDays = personnel.reduce((total, person) => total + (leaveDaysByPerson.get(person.id)?.cmDays || 0), 0);
+  const totalCpDays = personnel.reduce((total, person) => total + (leaveDaysByPerson.get(person.id)?.cpDays || 0), 0);
+  const totalRosterMetrics: Record<RosterMetric, number> = {
+    plannedHours: totalPlannedHours,
+    normHours: totalNormHours,
+    weekendHours: totalWeekendHours,
+    weekdayHours: Math.max(0, totalPlannedHours - totalWeekendHours),
+    balanceHours: totalPlannedHours - totalNormHours,
+    shiftCount: totalShiftCount,
+    s1: totalS1,
+    s2: totalS2,
+    s3: totalS3,
+    coDays: totalCoDays,
+    cmDays: totalCmDays,
+    cpDays: totalCpDays,
+  };
   const selectedIds = Array.from(selectedPersonnel);
   const selectedType = availableShiftTypes.find((type) => type.id === selectedShiftTypeId);
   const allSelected = personnel.length > 0 && personnel.every((person) => selectedPersonnel.has(person.id));
@@ -327,6 +536,10 @@ export function MonthlyRosterView({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => setColumnsOpen(true)}>
+            <Columns3 className="h-4 w-4" />
+            Coloane
+          </Button>
           {canManageLabels && (
             <Button variant="outline" size="sm" onClick={() => setLabelsOpen(true)}>
               <Tags className="h-4 w-4" />
@@ -334,7 +547,7 @@ export function MonthlyRosterView({
             </Button>
           )}
           {canExport && (
-            <Button variant="outline" size="sm" onClick={onExportPdf} disabled={exporting}>
+            <Button variant="outline" size="sm" onClick={() => onExportPdf(columnPreferences)} disabled={exporting}>
               <Printer className="h-4 w-4" />
               {exporting ? "Se pregătește PDF-ul…" : "Exportă PDF"}
             </Button>
@@ -461,14 +674,10 @@ export function MonthlyRosterView({
             <colgroup>
               <col style={{ width: 42 }} />
               <col style={{ width: 205 }} />
-              <col style={{ width: 116 }} />
+              {rankVisible && <col style={{ width: 116 }} />}
               {days.map((day) => <col key={toISODateLocal(day)} style={{ width: DAY_COL_WIDTH }} />)}
-              <col style={{ width: 42 }} />
-              <col style={{ width: 42 }} />
-              <col style={{ width: 42 }} />
-              <col style={{ width: 78 }} />
-              <col style={{ width: 112 }} />
-              <col style={{ width: 112 }} />
+              {visibleSummaryColumns.map((column) => <col key={column.id} style={{ width: column.width }} />)}
+              {columnPreferences.customColumns.map((column) => <col key={column.id} style={{ width: 116 }} />)}
             </colgroup>
             <thead className="sticky top-0 z-30">
               <tr className="border-b bg-muted/90 text-muted-foreground">
@@ -477,7 +686,7 @@ export function MonthlyRosterView({
                   {!canCreate && "Nr."}
                 </th>
                 <th className="sticky left-[42px] z-40 border-r bg-muted/95 px-3 py-2 text-left font-semibold uppercase tracking-wide">Nume și prenume</th>
-                <th className="sticky left-[247px] z-40 border-r bg-muted/95 px-2 py-2 text-left font-semibold">Grad / funcție</th>
+                {rankVisible && <th className="sticky left-[247px] z-40 border-r bg-muted/95 px-2 py-2 text-left font-semibold">Grad / funcție</th>}
                 {days.map((day, index) => {
                   const iso = dayIsos[index];
                   const weekend = day.getDay() === 0 || day.getDay() === 6;
@@ -490,19 +699,51 @@ export function MonthlyRosterView({
                     </th>
                   );
                 })}
-                <th className="border-r bg-[#E4EAF0] px-1 py-1 text-center font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">Total<br />S1</th>
-                <th className="border-r bg-[#E4EAF0] px-1 py-1 text-center font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">Total<br />S2</th>
-                <th className="border-r bg-[#E4EAF0] px-1 py-1 text-center font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">Total<br />S3</th>
-                <th className="border-r bg-slate-100 px-1 py-1 text-center font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">Normă<br />ore</th>
-                <th title="Ore planificate / normă totală lunară" className="border-r bg-amber-100 px-1 py-1 text-center font-semibold text-amber-900 dark:bg-amber-950 dark:text-amber-200">Planificate /<br />total lună</th>
-                <th title="Ore planificate în weekend / normă totală lunară" className="bg-[#DCE7C8] px-1 py-1 text-center font-semibold text-[#35451D] dark:bg-[#45552D] dark:text-[#EFF7DE]">Weekend /<br />total lună</th>
+                {visibleSummaryColumns.map((column) => (
+                  <th
+                    key={column.id}
+                    title={column.label}
+                    className={cn(
+                      "border-r px-1 py-1 text-center font-semibold",
+                      ["s1", "s2", "s3"].includes(column.id) && "bg-[#E4EAF0] text-slate-700 dark:bg-slate-800 dark:text-slate-200",
+                      column.id === "norm" && "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200",
+                      column.id === "planned" && "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
+                      column.id === "weekend" && "bg-[#DCE7C8] text-[#35451D] dark:bg-[#45552D] dark:text-[#EFF7DE]"
+                    )}
+                  >
+                    {column.id === "s1" ? <>Total<br />S1</>
+                      : column.id === "s2" ? <>Total<br />S2</>
+                      : column.id === "s3" ? <>Total<br />S3</>
+                      : column.id === "norm" ? <>Normă<br />ore</>
+                      : column.id === "planned" ? <>Planificate /<br />total lună</>
+                      : <>Weekend /<br />total lună</>}
+                  </th>
+                ))}
+                {columnPreferences.customColumns.map((column) => (
+                  <th key={column.id} title={column.name} className="border-r bg-violet-100 px-1 py-1 text-center font-semibold text-violet-950 dark:bg-violet-950/50 dark:text-violet-100">{column.name}</th>
+                ))}
               </tr>
             </thead>
             <tbody>
               {personnel.map((person, index) => {
                 const hours = personHours.get(person.id) || 0;
                 const norm = personNormHours.get(person.id) ?? weekdayNorm;
-                const rosterTotals = personRosterTotals.get(person.id) || { S1: 0, S2: 0, S3: 0, weekendHours: 0 };
+                const rosterTotals = personRosterTotals.get(person.id) || { S1: 0, S2: 0, S3: 0, shiftCount: 0, weekendHours: 0 };
+                const leaveTotals = leaveDaysByPerson.get(person.id) || { coDays: 0, cmDays: 0, cpDays: 0 };
+                const personMetrics: Record<RosterMetric, number> = {
+                  plannedHours: hours,
+                  normHours: norm,
+                  weekendHours: rosterTotals.weekendHours,
+                  weekdayHours: Math.max(0, hours - rosterTotals.weekendHours),
+                  balanceHours: hours - norm,
+                  shiftCount: rosterTotals.shiftCount,
+                  s1: rosterTotals.S1,
+                  s2: rosterTotals.S2,
+                  s3: rosterTotals.S3,
+                  coDays: leaveTotals.coDays,
+                  cmDays: leaveTotals.cmDays,
+                  cpDays: leaveTotals.cpDays,
+                };
                 const selected = selectedPersonnel.has(person.id);
                 return (
                   <tr key={person.id} className={cn("border-b last:border-b-0", selected ? "bg-[#2878D0]/[0.045]" : "hover:bg-muted/20")}>
@@ -513,9 +754,11 @@ export function MonthlyRosterView({
                       <div className="truncate font-semibold text-foreground" title={person.full_name}>{person.full_name}</div>
                       <div className="truncate text-[9px] text-muted-foreground">{person.badge_number || person.team_name || "—"}</div>
                     </td>
-                    <td className="sticky left-[247px] z-20 border-r bg-card px-2 py-1.5">
-                      <div className="truncate text-[10px] text-foreground" title={person.rank || person.position || ""}>{person.rank || person.position || "—"}</div>
-                    </td>
+                    {rankVisible && (
+                      <td className="sticky left-[247px] z-20 border-r bg-card px-2 py-1.5">
+                        <div className="truncate text-[10px] text-foreground" title={person.rank || person.position || ""}>{person.rank || person.position || "—"}</div>
+                      </td>
+                    )}
                     {days.map((day, dayIndex) => {
                       const iso = dayIsos[dayIndex];
                       const dropKey = `${person.id}:${iso}`;
@@ -596,27 +839,38 @@ export function MonthlyRosterView({
                         </td>
                       );
                     })}
-                    <td className="border-r bg-slate-50 px-1 text-center font-mono font-semibold tabular-nums text-slate-700 dark:bg-slate-900 dark:text-slate-200">{rosterTotals.S1}</td>
-                    <td className="border-r bg-slate-50 px-1 text-center font-mono font-semibold tabular-nums text-slate-700 dark:bg-slate-900 dark:text-slate-200">{rosterTotals.S2}</td>
-                    <td className="border-r bg-slate-50 px-1 text-center font-mono font-semibold tabular-nums text-slate-700 dark:bg-slate-900 dark:text-slate-200">{rosterTotals.S3}</td>
-                    <td className="border-r bg-slate-50 px-1 text-center font-mono font-semibold tabular-nums text-slate-700 dark:bg-slate-900 dark:text-slate-200">{norm}</td>
-                    <td title={`${hours.toFixed(1)} ore planificate din ${norm} ore normă lunară`} className={cn("border-r bg-amber-50 px-1 text-center font-mono text-[10px] font-bold tabular-nums text-amber-950 dark:bg-amber-950/40 dark:text-amber-100", hours > norm && "text-red-600 dark:text-red-300")}>{hours.toFixed(1)} / {norm.toFixed(1)}</td>
-                    <td title={`${rosterTotals.weekendHours.toFixed(1)} ore planificate în weekend din ${norm} ore normă lunară`} className="bg-[#DCE7C8]/60 px-1 text-center font-mono text-[10px] font-bold tabular-nums text-[#35451D] dark:bg-[#45552D]/50 dark:text-[#EFF7DE]">{rosterTotals.weekendHours.toFixed(1)} / {norm.toFixed(1)}</td>
+                    {visibleSummaryColumns.map((column) => (
+                      <td key={column.id} className={cn(
+                        "border-r px-1 text-center font-mono font-semibold tabular-nums",
+                        ["s1", "s2", "s3", "norm"].includes(column.id) && "bg-slate-50 text-slate-700 dark:bg-slate-900 dark:text-slate-200",
+                        column.id === "planned" && "bg-amber-50 text-[10px] text-amber-950 dark:bg-amber-950/40 dark:text-amber-100",
+                        column.id === "weekend" && "bg-[#DCE7C8]/60 text-[10px] text-[#35451D] dark:bg-[#45552D]/50 dark:text-[#EFF7DE]",
+                        column.id === "planned" && hours > norm && "text-red-600 dark:text-red-300"
+                      )}>
+                        {column.id === "s1" ? rosterTotals.S1
+                          : column.id === "s2" ? rosterTotals.S2
+                          : column.id === "s3" ? rosterTotals.S3
+                          : column.id === "norm" ? norm
+                          : column.id === "planned" ? `${hours.toFixed(1)} / ${norm.toFixed(1)}`
+                          : `${rosterTotals.weekendHours.toFixed(1)} / ${norm.toFixed(1)}`}
+                      </td>
+                    ))}
+                    {columnPreferences.customColumns.map((column) => (
+                      <td key={column.id} title={column.name} className="border-r bg-violet-50 px-1 text-center font-mono text-[10px] font-semibold tabular-nums text-violet-950 dark:bg-violet-950/20 dark:text-violet-100">
+                        {formatRosterMetric(evaluateCustomColumn(column, personMetrics))}
+                      </td>
+                    ))}
                   </tr>
                 );
               })}
               {activeShiftTypes.map((type) => (
                 <tr key={`summary-${type.id}`} className="border-b bg-muted/30 last:border-b-0">
-                  <th colSpan={3} className="sticky left-0 z-20 border-r bg-muted/90 px-3 py-1 text-left font-medium text-muted-foreground">Schimbul {type.name} <span className="font-mono font-bold">({shortShiftCode(type.code)})</span></th>
+                  <th colSpan={identityColumnCount} className="sticky left-0 z-20 border-r bg-muted/90 px-3 py-1 text-left font-medium text-muted-foreground">Schimbul {type.name} <span className="font-mono font-bold">({shortShiftCode(type.code)})</span></th>
                   {dayIsos.map((iso, dayIndex) => (
                     <td key={iso} className={cn("border-r px-0.5 py-1 text-center font-mono font-semibold tabular-nums", (days[dayIndex].getDay() === 0 || days[dayIndex].getDay() === 6) && "bg-[#C5D88F]")}>{shiftsByTypeDay.get(`${type.id}:${iso}`) || 0}</td>
                   ))}
-                  <td className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>
-                  <td className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>
-                  <td className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>
-                  <td className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>
-                  <td className="border-r bg-amber-50 px-1 py-1 text-center text-muted-foreground dark:bg-amber-950/40">—</td>
-                  <td className="bg-[#DCE7C8]/60 px-1 py-1 text-center text-muted-foreground dark:bg-[#45552D]/50">—</td>
+                  {visibleSummaryColumns.map((column) => <td key={column.id} className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>)}
+                  {columnPreferences.customColumns.map((column) => <td key={column.id} className="border-r bg-violet-50 px-1 py-1 text-center text-muted-foreground dark:bg-violet-950/20">—</td>)}
                 </tr>
               ))}
               {([
@@ -625,7 +879,7 @@ export function MonthlyRosterView({
                 { code: "CP", label: "Concediu parental" },
               ] as const).map((leaveType) => (
                 <tr key={`summary-${leaveType.code}`} className="border-b bg-emerald-500/[0.035] last:border-b-0">
-                  <th colSpan={3} className="sticky left-0 z-20 border-r bg-emerald-50 px-3 py-1 text-left font-medium text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
+                  <th colSpan={identityColumnCount} className="sticky left-0 z-20 border-r bg-emerald-50 px-3 py-1 text-left font-medium text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
                     {leaveType.label} <span className="font-mono font-bold">({leaveType.code})</span>
                   </th>
                   {dayIsos.map((iso, dayIndex) => (
@@ -633,25 +887,25 @@ export function MonthlyRosterView({
                       {leaveCountsByCodeDay.get(`${leaveType.code}:${iso}`) || 0}
                     </td>
                   ))}
-                  <td className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>
-                  <td className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>
-                  <td className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>
-                  <td className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>
-                  <td className="border-r bg-amber-50 px-1 py-1 text-center text-muted-foreground dark:bg-amber-950/40">—</td>
-                  <td className="bg-[#DCE7C8]/60 px-1 py-1 text-center text-muted-foreground dark:bg-[#45552D]/50">—</td>
+                  {visibleSummaryColumns.map((column) => <td key={column.id} className="border-r bg-slate-100 px-1 py-1 text-center text-muted-foreground dark:bg-slate-800">—</td>)}
+                  {columnPreferences.customColumns.map((column) => <td key={column.id} className="border-r bg-violet-50 px-1 py-1 text-center text-muted-foreground dark:bg-violet-950/20">—</td>)}
                 </tr>
               ))}
               <tr className="border-t-2 border-[#2878D0]/40 bg-[#2878D0]/[0.06] font-bold">
-                <th colSpan={3} className="sticky left-0 z-20 border-r bg-[#2878D0]/10 px-3 py-1.5 text-left">Total lunar</th>
+                <th colSpan={identityColumnCount} className="sticky left-0 z-20 border-r bg-[#2878D0]/10 px-3 py-1.5 text-left">Total lunar</th>
                 {dayIsos.map((iso, dayIndex) => (
                   <td key={iso} className={cn("border-r px-0.5 py-1.5 text-center font-mono tabular-nums", (days[dayIndex].getDay() === 0 || days[dayIndex].getDay() === 6) && "bg-[#C5D88F]")}>{shifts.filter((shift) => shift.shift_date === iso && shift.status !== "cancelled").length}</td>
                 ))}
-                <td className="border-r bg-slate-50 px-1 py-1.5 text-center font-mono tabular-nums dark:bg-slate-900">{totalS1}</td>
-                <td className="border-r bg-slate-50 px-1 py-1.5 text-center font-mono tabular-nums dark:bg-slate-900">{totalS2}</td>
-                <td className="border-r bg-slate-50 px-1 py-1.5 text-center font-mono tabular-nums dark:bg-slate-900">{totalS3}</td>
-                <td className="border-r bg-slate-100 px-1 py-1.5 text-center font-mono tabular-nums dark:bg-slate-800">{totalNormHours}</td>
-                <td className="border-r bg-amber-100 px-1 py-1.5 text-center font-mono text-[10px] tabular-nums dark:bg-amber-950">{totalPlannedHours.toFixed(1)} / {totalNormHours.toFixed(1)}</td>
-                <td className="bg-[#DCE7C8] px-1 py-1.5 text-center font-mono text-[10px] tabular-nums text-[#35451D] dark:bg-[#45552D] dark:text-[#EFF7DE]">{totalWeekendHours.toFixed(1)} / {totalNormHours.toFixed(1)}</td>
+                {visibleSummaryColumns.map((column) => {
+                  const value = column.id === "s1" ? formatRosterMetric(totalS1)
+                    : column.id === "s2" ? formatRosterMetric(totalS2)
+                    : column.id === "s3" ? formatRosterMetric(totalS3)
+                    : column.id === "norm" ? formatRosterMetric(totalNormHours)
+                    : column.id === "planned" ? `${totalPlannedHours.toFixed(1)} / ${totalNormHours.toFixed(1)}`
+                    : `${totalWeekendHours.toFixed(1)} / ${totalNormHours.toFixed(1)}`;
+                  return <td key={column.id} className={cn("border-r px-1 py-1.5 text-center font-mono text-[10px] tabular-nums", column.id === "planned" && "bg-amber-100 dark:bg-amber-950", column.id === "weekend" && "bg-[#DCE7C8] text-[#35451D] dark:bg-[#45552D] dark:text-[#EFF7DE]", !["planned", "weekend"].includes(column.id) && "bg-slate-50 dark:bg-slate-900")}>{value}</td>;
+                })}
+                {columnPreferences.customColumns.map((column) => <td key={column.id} className="border-r bg-violet-100 px-1 py-1.5 text-center font-mono text-[10px] tabular-nums dark:bg-violet-950/40">{formatRosterMetric(evaluateCustomColumn(column, totalRosterMetrics))}</td>)}
               </tr>
             </tbody>
           </table>
@@ -669,6 +923,111 @@ export function MonthlyRosterView({
         shiftTypes={activeShiftTypes}
         onCreated={onLabelCreated}
       />
+
+      <Dialog open={columnsOpen} onOpenChange={setColumnsOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Columns3 className="h-5 w-5 text-[#2878D0]" />
+              Coloane în grafic
+            </DialogTitle>
+            <DialogDescription>
+              Alege coloanele afișate sau creează una calculată din indicatorii turelor și ai concediilor.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2 rounded-lg border p-3">
+              <h3 className="text-xs font-semibold">Coloane disponibile</h3>
+              <div className="space-y-1.5">
+                {OPTIONAL_ROSTER_COLUMNS.map((column) => (
+                  <label key={column.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-muted/60">
+                    <input
+                      type="checkbox"
+                      checked={visibleColumnIds.has(column.id)}
+                      onChange={(event) => toggleRosterColumn(column.id, event.target.checked)}
+                      className="h-4 w-4 accent-[#2878D0]"
+                    />
+                    {column.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2 rounded-lg border p-3">
+              <h3 className="text-xs font-semibold">Coloane personalizate</h3>
+              {columnPreferences.customColumns.length === 0 ? (
+                <p className="rounded-md border border-dashed p-2 text-[11px] text-muted-foreground">Nu ai adăugat coloane personalizate.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {columnPreferences.customColumns.map((column) => (
+                    <div key={column.id} className="flex items-center justify-between gap-2 rounded-md border bg-muted/20 px-2 py-1.5 text-xs">
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold">{column.name}</div>
+                        <div className="truncate text-[10px] text-muted-foreground">
+                          {ROSTER_METRICS.find((metric) => metric.id === column.leftMetric)?.label} {column.operator} {ROSTER_METRICS.find((metric) => metric.id === column.rightMetric)?.label}
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Șterge coloana ${column.name}`}
+                        onClick={() => setColumnPreferences((current) => ({
+                          ...current,
+                          customColumns: current.customColumns.filter((item) => item.id !== column.id),
+                        }))}
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="space-y-2 border-t pt-2">
+                <label className="block space-y-1 text-[11px] font-medium">
+                  Denumire
+                  <input
+                    value={customColumnName}
+                    onChange={(event) => setCustomColumnName(event.target.value)}
+                    placeholder="Ex: Ore peste normă"
+                    maxLength={40}
+                    className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs"
+                  />
+                </label>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto_1fr]">
+                  <label className="block space-y-1 text-[11px] font-medium">
+                    Indicator
+                    <select value={customLeftMetric} onChange={(event) => setCustomLeftMetric(event.target.value as RosterMetric)} className="h-9 w-full rounded-md border border-input bg-background px-2 text-xs">
+                      {ROSTER_METRICS.map((metric) => <option key={metric.id} value={metric.id}>{metric.label}</option>)}
+                    </select>
+                  </label>
+                  <label className="block space-y-1 text-[11px] font-medium">
+                    Calcul
+                    <select value={customOperator} onChange={(event) => setCustomOperator(event.target.value as RosterOperator)} className="h-9 w-full rounded-md border border-input bg-background px-2 text-xs">
+                      {ROSTER_OPERATORS.map((operator) => <option key={operator.id} value={operator.id}>{operator.label}</option>)}
+                    </select>
+                  </label>
+                  <label className="block space-y-1 text-[11px] font-medium">
+                    Indicator
+                    <select value={customRightMetric} onChange={(event) => setCustomRightMetric(event.target.value as RosterMetric)} className="h-9 w-full rounded-md border border-input bg-background px-2 text-xs">
+                      {ROSTER_METRICS.map((metric) => <option key={metric.id} value={metric.id}>{metric.label}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <Button type="button" size="sm" variant="outline" disabled={customColumnName.trim().length < 2} onClick={addCustomRosterColumn}>
+                  Adaugă coloană calculată
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="accent" onClick={() => setColumnsOpen(false)}>Gata</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={Boolean(cellMenu)} onOpenChange={(open) => !open && setCellMenu(null)}>
         <DialogContent className="max-w-md">

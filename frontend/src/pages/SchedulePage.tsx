@@ -243,13 +243,14 @@ export function SchedulePage() {
     void qc.invalidateQueries({ queryKey: ["dashboard-overview"] });
   };
 
-  const exportMonthlyRosterPdf = async () => {
+  const exportMonthlyRosterPdf = async (columnPreferences?: { visibleColumnIds: string[]; customColumns: Array<{ id: string; name: string; leftMetric: string; operator: string; rightMetric: string }> }) => {
     if (!canExportReports) return;
     setRosterExporting(true);
     try {
       const params = new URLSearchParams({ start_date: rangeStart, end_date: rangeEnd });
       if (deptFilter) params.set("department_id", deptFilter);
       if (teamFilter) params.set("team_id", teamFilter);
+      if (columnPreferences) params.set("columns", JSON.stringify(columnPreferences));
       const blob = await api.download(`/api/v1/reports/monthly-roster-pdf?${params.toString()}`);
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -893,7 +894,7 @@ export function SchedulePage() {
               canManageLabels={canManageShiftTypes}
               exporting={rosterExporting}
               onNavigateMonth={(direction) => navigateStep(direction)}
-              onExportPdf={() => void exportMonthlyRosterPdf()}
+              onExportPdf={(columnPreferences) => void exportMonthlyRosterPdf(columnPreferences)}
               onLabelCreated={() => {
                 void qc.invalidateQueries({ queryKey: ["shift-types"] });
                 void qc.invalidateQueries({ queryKey: ["system-settings"] });

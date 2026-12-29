@@ -1,3 +1,4 @@
+import json
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -152,7 +153,9 @@ def export_monthly_roster():
         end_d = date.fromisoformat(request.args.get("end_date", today.isoformat())[:10])
         department_id = request.args.get("department_id", type=int)
         team_id = request.args.get("team_id", type=int)
-        content = build_monthly_roster_pdf(start_d, end_d, department_id, team_id)
+        raw_columns = request.args.get("columns")
+        column_preferences = json.loads(raw_columns) if raw_columns else None
+        content = build_monthly_roster_pdf(start_d, end_d, department_id, team_id, column_preferences)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 

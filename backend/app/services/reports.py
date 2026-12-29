@@ -1,5 +1,6 @@
 import csv
 import io
+import math
 import os
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -818,6 +819,7 @@ def export_monthly_roster_pdf(
     end_date: date,
     department_id: int | None = None,
     team_id: int | None = None,
+    column_preferences: dict | None = None,
 ) -> bytes:
     """Export a compact, landscape monthly roster with daily shift counts."""
     if end_date < start_date:
@@ -826,6 +828,54 @@ def export_monthly_roster_pdf(
         raise ValueError("Graficul lunar trebuie să acopere o singură lună.")
     tz_name = get_setting("timezone", "Europe/Bucharest")
     roster_code_aliases = {"MORNING": "S1", "AFTERNOON": "S2", "NIGHT": "S3"}
+    valid_column_ids = {"rank", "s1", "s2", "s3", "norm", "planned", "weekend"}
+    valid_metrics = {
+        "plannedHours", "normHours", "weekendHours", "weekdayHours", "balanceHours",
+        "shiftCount", "s1", "s2", "s3", "coDays", "cmDays", "cpDays",
+    }
+    valid_operators = {"+", "-", "*", "/"}
+    default_column_preferences = {
+        "visibleColumnIds": ["s1", "s2", "s3", "norm", "planned", "weekend"],
+        "customColumns": [],
+    }
+    if column_preferences is None:
+        column_preferences = default_column_preferences
+    if not isinstance(column_preferences, dict):
+        raise ValueError("Configurația coloanelor nu este validă.")
+    requested_visible = column_preferences.get("visibleColumnIds", default_column_preferences["visibleColumnIds"])
+    requested_custom = column_preferences.get("customColumns", [])
+    if not isinstance(requested_visible, list) or not isinstance(requested_custom, list):
+        raise ValueError("Configurația coloanelor nu este validă.")
+    if any(not isinstance(column_id, str) or column_id not in valid_column_ids for column_id in requested_visible):
+        raise ValueError("Configurația conține o coloană necunoscută.")
+    if len(requested_custom) > 8:
+        raise ValueError("Poți exporta cel mult 8 coloane personalizate în același PDF.")
+    visible_column_ids = [
+        column_id
+        for column_id in ("rank", "s1", "s2", "s3", "norm", "planned", "weekend")
+        if column_id in set(requested_visible)
+    ]
+    custom_columns: list[dict[str, str]] = []
+    for column in requested_custom:
+        if not isinstance(column, dict):
+            raise ValueError("Definiția unei coloane personalizate nu este validă.")
+        name = column.get("name")
+        left_metric = column.get("leftMetric")
+        operator = column.get("operator")
+        right_metric = column.get("rightMetric")
+        if (
+            not isinstance(name, str) or not name.strip() or len(name) > 40
+            or not isinstance(left_metric, str) or left_metric not in valid_metrics
+            or not isinstance(operator, str) or operator not in valid_operators
+            or not isinstance(right_metric, str) or right_metric not in valid_metrics
+        ):
+            raise ValueError("Definiția unei coloane personalizate nu este validă.")
+        custom_columns.append({
+            "name": name.strip(),
+            "leftMetric": left_metric,
+            "operator": operator,
+            "rightMetric": right_metric,
+        })
 
     people_query = Personnel.query.filter(Personnel.employment_status != "inactive")
     if department_id:
@@ -905,6 +955,43 @@ def export_monthly_roster_pdf(
         person_id: max(0, norm_hours - len(leave_weekdays_by_person.get(person_id, set())) * 8)
         for person_id in person_ids
     }
+    person_metrics: dict[int, dict[str, float]] = {}
+    for person_id in person_ids:
+        planned_hours = planned_minutes_by_person[person_id] / 60
+        weekend_hours = weekend_minutes_by_person[person_id] / 60
+        leave_days = {
+            code: sum(1 for day in dates if code in leave_codes_by_person_day.get((person_id, day), set()))
+            for code in ("CO", "CM", "CP")
+        }
+        person_metrics[person_id] = {
+            "plannedHours": planned_hours,
+            "normHours": float(norm_hours_by_person[person_id]),
+            "weekendHours": weekend_hours,
+            "weekdayHours": planned_hours - weekend_hours,
+            "balanceHours": planned_hours - norm_hours_by_person[person_id],
+            "shiftCount": float(sum(len(shifts_by_person_day.get((person_id, day), [])) for day in dates)),
+            "s1": float(shift_totals_by_person[person_id]["S1"]),
+            "s2": float(shift_totals_by_person[person_id]["S2"]),
+            "s3": float(shift_totals_by_person[person_id]["S3"]),
+            "coDays": float(leave_days["CO"]),
+            "cmDays": float(leave_days["CM"]),
+            "cpDays": float(leave_days["CP"]),
+        }
+
+    total_metrics = {
+        metric: sum(values[metric] for values in person_metrics.values())
+        for metric in valid_metrics
+    }
+
+    def evaluate_custom_column(column: dict[str, str], metrics: dict[str, float]) -> float:
+        left = metrics[column["leftMetric"]]
+        right = metrics[column["rightMetric"]]
+        operator = column["operator"]
+        value = left + right if operator == "+" else left - right if operator == "-" else left * right if operator == "*" else (left / right if right else 0)
+        return value if math.isfinite(value) else 0
+
+    def format_metric(value: float) -> str:
+        return str(int(value)) if value.is_integer() else f"{value:.1f}"
 
     reg_font, bold_font = _register_unicode_fonts()
     dept_name = get_setting("department_name", "ProPolIS")
@@ -991,25 +1078,46 @@ def export_monthly_roster_pdf(
     )
 
     day_names = ("Lu", "Ma", "Mi", "Jo", "Vi", "Sâ", "Du")
+    summary_labels = {
+        "s1": "Total<br/>S1",
+        "s2": "Total<br/>S2",
+        "s3": "Total<br/>S3",
+        "norm": "Normă<br/>ore",
+        "planned": "Planificate /<br/>total lună",
+        "weekend": "Weekend /<br/>total lună",
+    }
+    summary_column_ids = [column_id for column_id in visible_column_ids if column_id != "rank"]
+    identity_column_count = 3 if "rank" in visible_column_ids else 2
+
+    def summary_value(column_id: str, metrics: dict[str, float]) -> str:
+        if column_id == "s1":
+            return format_metric(metrics["s1"])
+        if column_id == "s2":
+            return format_metric(metrics["s2"])
+        if column_id == "s3":
+            return format_metric(metrics["s3"])
+        if column_id == "norm":
+            return format_metric(metrics["normHours"])
+        if column_id == "planned":
+            return f"{metrics['plannedHours']:.1f} / {metrics['normHours']:.1f}"
+        return f"{metrics['weekendHours']:.1f} / {metrics['normHours']:.1f}"
+
     table_data: list[list[object]] = [[
         Paragraph("Nr.", header_style),
         Paragraph("Nume și prenume", header_style),
-        Paragraph("Grad", header_style),
+        *([Paragraph("Grad / funcție", header_style)] if "rank" in visible_column_ids else []),
         *[Paragraph(f"{day_names[day.weekday()]}<br/>{day.day}", header_style) for day in dates],
-        Paragraph("Total<br/>S1", header_style),
-        Paragraph("Total<br/>S2", header_style),
-        Paragraph("Total<br/>S3", header_style),
-        Paragraph("Normă<br/>ore", header_style),
-        Paragraph("Planificate /<br/>total lună", header_style),
-        Paragraph("Weekend /<br/>total lună", header_style),
+        *[Paragraph(summary_labels[column_id], header_style) for column_id in summary_column_ids],
+        *[Paragraph(escape(column["name"]), header_style) for column in custom_columns],
     ]]
 
     for index, person in enumerate(people, start=1):
         row: list[object] = [
             Paragraph(str(index), day_style),
             Paragraph(escape(person.full_name or "—"), name_style),
-            Paragraph(escape(person.rank or "—"), cell_style),
         ]
+        if "rank" in visible_column_ids:
+            row.append(Paragraph(escape(person.rank or person.position or "—"), cell_style))
         for day in dates:
             cell_shifts = shifts_by_person_day.get((person.id, day), [])
             cell_codes = []
@@ -1024,14 +1132,12 @@ def export_monthly_roster_pdf(
                 row.append(Paragraph("", day_style))
                 continue
             row.append(Paragraph("<br/>".join(escape(code) for code in cell_codes), day_style))
-        row.extend([
-            Paragraph(str(shift_totals_by_person[person.id]["S1"]), total_style),
-            Paragraph(str(shift_totals_by_person[person.id]["S2"]), total_style),
-            Paragraph(str(shift_totals_by_person[person.id]["S3"]), total_style),
-            Paragraph(str(norm_hours_by_person[person.id]), total_style),
-            Paragraph(f"{planned_minutes_by_person[person.id] / 60:.1f} / {norm_hours_by_person[person.id]:.1f}", total_style),
-            Paragraph(f"{weekend_minutes_by_person[person.id] / 60:.1f} / {norm_hours_by_person[person.id]:.1f}", total_style),
-        ])
+        metrics = person_metrics[person.id]
+        row.extend(Paragraph(summary_value(column_id, metrics), total_style) for column_id in summary_column_ids)
+        row.extend(
+            Paragraph(format_metric(evaluate_custom_column(column, metrics)), total_style)
+            for column in custom_columns
+        )
         table_data.append(row)
 
     for shift_type in shift_types:
@@ -1039,66 +1145,79 @@ def export_monthly_roster_pdf(
         row = [
             Paragraph("", day_style),
             Paragraph(f"Schimbul {escape(shift_type.name)} ({escape(display_code)})", cell_style),
-            Paragraph("", cell_style),
         ]
+        if "rank" in visible_column_ids:
+            row.append(Paragraph("", cell_style))
         for day in dates:
             count = counts_by_type_day.get((shift_type.id, day), 0)
             row.append(Paragraph(str(count) if count else "", day_style))
-        row.extend([Paragraph("", day_style) for _ in range(6)])
+        row.extend([Paragraph("", day_style) for _ in range(len(summary_column_ids) + len(custom_columns))])
         table_data.append(row)
 
     for leave_code, leave_name in (("CO", "Concediu de odihnă"), ("CM", "Concediu medical"), ("CP", "Concediu parental")):
         row = [
             Paragraph("", day_style),
             Paragraph(f"{escape(leave_name)} ({leave_code})", cell_style),
-            Paragraph("", cell_style),
         ]
+        if "rank" in visible_column_ids:
+            row.append(Paragraph("", cell_style))
         for day in dates:
             people_on_leave = leave_people_by_code_day.get((leave_code, day), set())
             row.append(Paragraph(str(len(people_on_leave)) if people_on_leave else "0", day_style))
-        row.extend([Paragraph("", day_style) for _ in range(6)])
+        row.extend([Paragraph("", day_style) for _ in range(len(summary_column_ids) + len(custom_columns))])
         table_data.append(row)
 
-    table_data.append([
+    total_row = [
         Paragraph("", day_style),
         Paragraph("Total lunar", total_style),
-        Paragraph("", day_style),
-        *[Paragraph(str(daily_total.get(day, 0)), total_style) for day in dates],
-        Paragraph(str(sum(values["S1"] for values in shift_totals_by_person.values())), total_style),
-        Paragraph(str(sum(values["S2"] for values in shift_totals_by_person.values())), total_style),
-        Paragraph(str(sum(values["S3"] for values in shift_totals_by_person.values())), total_style),
-        Paragraph(str(sum(norm_hours_by_person.values())), total_style),
-        Paragraph(f"{sum(planned_minutes_by_person.values()) / 60:.1f} / {sum(norm_hours_by_person.values()):.1f}", total_style),
-        Paragraph(f"{sum(weekend_minutes_by_person.values()) / 60:.1f} / {sum(norm_hours_by_person.values()):.1f}", total_style),
-    ])
+    ]
+    if "rank" in visible_column_ids:
+        total_row.append(Paragraph("", day_style))
+    total_row.extend(Paragraph(str(daily_total.get(day, 0)), total_style) for day in dates)
+    total_row.extend(Paragraph(summary_value(column_id, total_metrics), total_style) for column_id in summary_column_ids)
+    total_row.extend(
+        Paragraph(format_metric(evaluate_custom_column(column, total_metrics)), total_style)
+        for column in custom_columns
+    )
+    table_data.append(total_row)
 
     avail_width = page_size[0] - 2 * margin
-    fixed_widths = [8 * mm, 60 * mm, 19 * mm]
-    trailing_widths = [10 * mm, 10 * mm, 10 * mm, 14 * mm, 25 * mm, 25 * mm]
-    day_width = (avail_width - sum(fixed_widths) - sum(trailing_widths)) / max(1, len(dates))
+    fixed_widths = [8 * mm, (45 if len(custom_columns) > 4 else 55) * mm]
+    if "rank" in visible_column_ids:
+        fixed_widths.append(18 * mm)
+    summary_widths = {"s1": 9 * mm, "s2": 9 * mm, "s3": 9 * mm, "norm": 12 * mm, "planned": 20 * mm, "weekend": 20 * mm}
+    trailing_widths = [summary_widths[column_id] for column_id in summary_column_ids]
+    trailing_widths.extend([13 * mm] * len(custom_columns))
+    day_width = max(4.5 * mm, (avail_width - sum(fixed_widths) - sum(trailing_widths)) / max(1, len(dates)))
     col_widths = fixed_widths + [day_width] * len(dates) + trailing_widths
     table = Table(table_data, colWidths=col_widths, repeatRows=1, hAlign="LEFT")
+    day_start_column = identity_column_count
+    summary_start_column = identity_column_count + len(dates)
+    summary_end_column = summary_start_column + len(summary_column_ids) + len(custom_columns) - 1
     table_style = [
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#24364B")),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
         ("BACKGROUND", (0, 1), (-1, len(people)), colors.white),
         ("BACKGROUND", (0, len(people) + 1), (-1, -2), colors.HexColor("#F1F4F7")),
         ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#DCEBFA")),
-        ("BACKGROUND", (-3, 1), (-3, -1), colors.HexColor("#EEF2F6")),
-        ("BACKGROUND", (-2, 1), (-2, -1), colors.HexColor("#FFF3D6")),
-        ("BACKGROUND", (-1, 1), (-1, -1), colors.HexColor("#DCE7C8")),
         ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#AAB5C1")),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("ALIGN", (0, 0), (0, -1), "CENTER"),
-        ("ALIGN", (3, 0), (-1, -1), "CENTER"),
+        ("ALIGN", (day_start_column, 0), (-1, -1), "CENTER"),
         ("LEFTPADDING", (0, 0), (-1, -1), 1.2),
         ("RIGHTPADDING", (0, 0), (-1, -1), 1.2),
         ("TOPPADDING", (0, 0), (-1, -1), 1.6),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 1.6),
     ]
+    for offset, column_id in enumerate(summary_column_ids):
+        column_index = summary_start_column + offset
+        background = "#EEF2F6" if column_id in {"s1", "s2", "s3", "norm"} else "#FFF3D6" if column_id == "planned" else "#DCE7C8"
+        table_style.append(("BACKGROUND", (column_index, 1), (column_index, -1), colors.HexColor(background)))
+    if custom_columns:
+        table_style.append(("BACKGROUND", (summary_start_column + len(summary_column_ids), 1), (summary_end_column, -1), colors.HexColor("#F1EAFE")))
     for day_index, day in enumerate(dates):
         if day.weekday() >= 5:
-            column_index = 3 + day_index
+            column_index = day_start_column + day_index
             table_style.extend([
                 ("BACKGROUND", (column_index, 1), (column_index, -1), colors.HexColor("#C5D88F")),
                 ("BACKGROUND", (column_index, 0), (column_index, 0), colors.HexColor("#8FAA48")),
