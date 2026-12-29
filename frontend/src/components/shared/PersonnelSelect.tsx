@@ -15,6 +15,8 @@ interface PersonnelSelectProps {
   required?: boolean;
   excludeInactive?: boolean;
   showStatus?: boolean;
+  /** Allow long names and labels to wrap instead of being clipped. */
+  fullLabel?: boolean;
   className?: string;
 }
 
@@ -58,6 +60,7 @@ export function PersonnelSelect({
   required = false,
   excludeInactive = false,
   showStatus = true,
+  fullLabel = false,
   className,
 }: PersonnelSelectProps) {
   const [open, setOpen] = useState(false);
@@ -168,7 +171,8 @@ export function PersonnelSelect({
             aria-expanded={open}
             aria-haspopup="listbox"
             className={cn(
-              "group flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-input bg-background px-3 py-1.5 text-left text-sm shadow-[0_1px_2px_rgba(16,28,44,0.04)] ring-offset-background transition-all",
+              "group flex w-full items-center justify-between gap-2 rounded-lg border border-input bg-background px-3 text-left text-sm shadow-[0_1px_2px_rgba(16,28,44,0.04)] ring-offset-background transition-all",
+              fullLabel ? "h-auto min-h-10 py-2" : "h-10 py-1.5",
               "hover:border-[#2878D0]/55 hover:bg-muted/20",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2878D0]/35 focus-visible:border-[#2878D0]",
               "data-[state=open]:border-[#2878D0] data-[state=open]:ring-2 data-[state=open]:ring-[#2878D0]/20",
@@ -189,8 +193,11 @@ export function PersonnelSelect({
                     {getInitials(selectedPerson.full_name)}
                   </span>
                 )}
-                <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                  <span className="font-semibold text-xs sm:text-sm text-foreground truncate">
+                <div className={cn("flex gap-1.5 min-w-0 flex-1", fullLabel ? "flex-wrap items-center" : "items-center")}>
+                  <span className={cn(
+                    "font-semibold text-xs sm:text-sm text-foreground",
+                    fullLabel ? "min-w-0 flex-1 whitespace-normal break-words leading-snug" : "truncate"
+                  )}>
                     {selectedPerson.full_name}
                   </span>
                   <span className="hidden sm:inline-block shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
@@ -211,7 +218,7 @@ export function PersonnelSelect({
             ) : (
               <div className="flex items-center gap-2 min-w-0 text-muted-foreground">
                 <UserRound className="h-4 w-4 shrink-0 opacity-70" />
-                <span className="truncate text-xs sm:text-sm">
+                <span className={cn("text-xs sm:text-sm", fullLabel ? "whitespace-normal break-words" : "truncate")}>
                   {emptyOptionLabel || placeholder}
                 </span>
               </div>
@@ -313,7 +320,7 @@ export function PersonnelSelect({
                     <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-dashed border-muted-foreground/40 bg-muted/40">
                       <UserRound className="h-3.5 w-3.5 text-muted-foreground" />
                     </span>
-                    <span className="truncate">{emptyOptionLabel}</span>
+                    <span className={cn(fullLabel ? "whitespace-normal break-words" : "truncate")}>{emptyOptionLabel}</span>
                   </div>
                   {!value && <Check className="h-4 w-4 shrink-0 text-[#2878D0]" />}
                 </button>
@@ -382,7 +389,8 @@ export function PersonnelSelect({
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span
                             className={cn(
-                              "text-xs sm:text-[13px] font-semibold leading-tight truncate",
+                              "text-xs sm:text-[13px] font-semibold leading-tight",
+                              fullLabel ? "min-w-0 flex-1 whitespace-normal break-words" : "truncate",
                               isSelected ? "text-[#101C2C] dark:text-white" : "text-foreground"
                             )}
                           >
@@ -403,17 +411,20 @@ export function PersonnelSelect({
                           )}
                         </div>
 
-                        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground truncate">
-                          <span className="truncate">{p.rank}</span>
+                        <div className={cn(
+                          "gap-1.5 text-[11px] text-muted-foreground",
+                          fullLabel ? "flex flex-wrap items-center" : "flex items-center truncate"
+                        )}>
+                          <span className={cn(fullLabel ? "whitespace-normal break-words" : "truncate")}>{p.rank}</span>
                           {p.team_name && (
                             <>
                               <span className="opacity-45">·</span>
-                              <span className="inline-flex items-center gap-1 truncate">
+                              <span className={cn("inline-flex items-center gap-1", fullLabel ? "min-w-0 flex-wrap" : "truncate")}>
                                 <span
                                   className="h-2 w-2 rounded-full shrink-0"
                                   style={{ backgroundColor: p.team_color || "#2878D0" }}
                                 />
-                                <span className="truncate">{p.team_name}</span>
+                                <span className={cn(fullLabel ? "whitespace-normal break-words" : "truncate")}>{p.team_name}</span>
                               </span>
                             </>
                           )}

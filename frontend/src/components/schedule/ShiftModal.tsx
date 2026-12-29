@@ -281,6 +281,7 @@ export function ShiftModal({
                   value={copyPersonnelId}
                   onChange={setCopyPersonnelId}
                   emptyOptionLabel="Nealocată (tură deschisă)"
+                  fullLabel
                 />
               </div>
             </div>
@@ -305,6 +306,7 @@ export function ShiftModal({
                   onChange={handlePersonnelChange}
                   emptyOptionLabel="Tură nealocată (deschisă)"
                   disabled={!canEdit}
+                  fullLabel
                 />
               </div>
 
@@ -403,6 +405,7 @@ export function ShiftModal({
                   value={status}
                   onChange={(e) => setStatus(e.target.value as "draft" | "published" | "cancelled")}
                   disabled={!canEdit}
+                  fullLabel
                 >
                   <option value="draft">Ciornă</option>
                   {hasPermission("schedules.publish") && <option value="published">Publicată</option>}
